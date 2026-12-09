@@ -155,7 +155,7 @@ import {
 } from '../services/admin.service';
 import { obtenerConfiguracion, actualizarConfiguracion, SaldoBancoInsuficienteError } from '../services/configuracion.service';
 import { crearBackup, listarBackups, descargarBackup, eliminarBackup, restaurarBackup, BackupNoConfiguradoError } from '../services/backup.service';
-import { obtenerEstadoWhatsapp, conectarWhatsapp, completarConexion, WhatsappNoConfiguradoError } from '../services/whatsappConexion.service';
+import { obtenerEstadoWhatsapp, conectarWhatsapp, conectarConToken, completarConexion, WhatsappNoConfiguradoError } from '../services/whatsappConexion.service';
 
 export const router = Router();
 
@@ -336,6 +336,23 @@ router.post('/admin/whatsapp/conectar', requiereAdmin, async (req, res) => {
   } catch (err) {
     if (err instanceof WhatsappNoConfiguradoError) return res.status(503).json({ error: err.message });
     console.error('[whatsapp] conectar', err);
+    res.status(502).json({ error: (err as Error).message || 'Meta rechazo la conexion.' });
+  }
+});
+
+router.post('/admin/whatsapp/conectar-token', requiereAdmin, async (req, res) => {
+  const { token, wabaId } = req.body ?? {};
+  const limpio = typeof token === 'string' ? token.trim() : '';
+  if (!/^[A-Za-z0-9]{50,}$/.test(limpio)) {
+    return res.status(400).json({ error: 'Pega el token completo del usuario del sistema.' });
+  }
+  const waba = /^\d+$/.test(String(wabaId ?? '').trim()) ? String(wabaId).trim() : undefined;
+  try {
+    res.json(await conectarConToken(limpio, waba));
+  } catch (err) {
+    if (err instanceof WhatsappNoConfiguradoError) return res.status(503).json({ error: err.message });
+    // El mensaje nunca incluye el token: solo rutas de Graph y textos de Meta.
+    console.error('[whatsapp] conectar con token', (err as Error).message);
     res.status(502).json({ error: (err as Error).message || 'Meta rechazo la conexion.' });
   }
 });

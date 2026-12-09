@@ -134,7 +134,35 @@ async function cuentaDelToken(token: string, wabaId?: string, phoneNumberId?: st
 export async function conectarWhatsapp(codigo: string, wabaIdVentana?: string, phoneNumberIdVentana?: string) {
   if (!datosParaConectar()) throw new WhatsappNoConfiguradoError();
   const token = await canjearCodigo(codigo);
-  const { wabaId, phoneNumberId } = await cuentaDelToken(token, wabaIdVentana, phoneNumberIdVentana);
+  return guardarConexion(token, wabaIdVentana, phoneNumberIdVentana);
+}
+
+/**
+ * Conexion con el token de un usuario del sistema del portafolio. Es para
+ * un numero que ya esta en el mismo portafolio que la app: ahi Meta no deja
+ * usar el Embedded Signup ("el numero esta en el portfolio comercial al que
+ * pertenece la app"). El token se genera en Configuracion del negocio >
+ * Usuarios del sistema, con la cuenta de WhatsApp y la app asignadas.
+ */
+export async function conectarConToken(token: string, wabaIdDado?: string) {
+  if (!datosParaConectar()) throw new WhatsappNoConfiguradoError();
+  const params = new URLSearchParams({ input_token: token, access_token: `${APP_ID}|${APP_SECRET}` });
+  const respuesta = await fetch(`https://graph.facebook.com/${API_VERSION}/debug_token?${params}`, {
+    signal: AbortSignal.timeout(15_000),
+  });
+  const cuerpo: any = await respuesta.json().catch(() => ({}));
+  const datos: any = cuerpo?.data ?? {};
+  if (!datos.is_valid) {
+    throw new Error('Meta dice que ese token no es valido o ya vencio. Genera uno nuevo.');
+  }
+  if (String(datos.app_id) !== String(APP_ID)) {
+    throw new Error('Ese token es de otra app. Generalo eligiendo la app "Mr Carnes POS".');
+  }
+  return guardarConexion(token, wabaIdDado);
+}
+
+async function guardarConexion(token: string, wabaIdDado?: string, phoneNumberIdDado?: string) {
+  const { wabaId, phoneNumberId } = await cuentaDelToken(token, wabaIdDado, phoneNumberIdDado);
   await graph('POST', `${wabaId}/subscribed_apps`, token);
 
   await prisma.conexionWhatsapp.upsert({
