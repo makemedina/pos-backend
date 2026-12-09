@@ -6,6 +6,7 @@ import { verificarSaldoBancoSuficiente } from './configuracion.service';
 import { fechaLocalDesdeString } from '../utils/fecha';
 import { redondearCentavos } from '../utils/dinero';
 import { subirImagenR2, descargarImagenR2 } from './imagenesR2.service';
+import { correccionesDe } from './correcciones.service';
 
 const PREFIJO_FACTURAS = 'facturas-compra/';
 
@@ -712,7 +713,13 @@ export async function obtenerDetalleCompra(compraId: string) {
     include: {
       proveedor: true,
       pagos: true,
-      lotes: { include: { variante: { include: { producto: true } } } },
+      lotes: {
+        include: {
+          variante: { include: { producto: true } },
+          _count: { select: { ventaItems: true, ajustes: true } },
+        },
+        orderBy: { fechaIngreso: 'asc' },
+      },
     },
   });
 
@@ -730,12 +737,18 @@ export async function obtenerDetalleCompra(compraId: string) {
     proveedor: { id: compra.proveedor.id, nombre: compra.proveedor.nombre, telefono: compra.proveedor.telefono },
     metodosPago: [...new Set(compra.pagos.map((p) => p.metodoPago))],
     items: compra.lotes.map((l) => ({
+      loteId: l.id,
+      varianteId: l.varianteId,
       producto: l.variante.producto.nombre,
       marca: l.variante.marca,
       cantidad: Number(l.cantidadInicial),
       costoUnitario: Number(l.costoUnitario),
       subtotal: Number(l.cantidadInicial) * Number(l.costoUnitario),
+      // Para avisar al corregir el renglon: que tanto ya salio de ese lote.
+      cantidadVendidaOAjustada: Number(l.cantidadInicial) - Number(l.cantidadDisponible),
+      renglonesVenta: l._count.ventaItems,
     })),
+    correcciones: await correccionesDe(compra.id),
   };
 }
 

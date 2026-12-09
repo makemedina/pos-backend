@@ -1,5 +1,6 @@
 import { prisma } from '../prisma';
 import { fechaLocalDesdeString } from '../utils/fecha';
+import { correccionesDe } from './correcciones.service';
 
 interface FiltrosHistorial {
   periodo?: string; // dia | semana | mes | anio | rango
@@ -233,11 +234,14 @@ export async function obtenerDetalleVenta(ventaId: string) {
     // repartir entre efectivo y transferencia en la misma venta).
     pagos: venta.pagos.map((p) => ({ metodoPago: p.metodoPago, monto: Number(p.monto) })),
     items: venta.items.map((i) => ({
+      id: i.id,
+      varianteId: i.lote.varianteId,
       producto: i.lote.variante.producto.nombre,
       marca: i.lote.variante.marca,
       cantidad: Number(i.cantidad),
       precioUnitario: Number(i.precioUnitario),
       subtotal: Number(i.cantidad) * Number(i.precioUnitario),
     })),
+    correcciones: await correccionesDe(venta.id),
   };
 }
