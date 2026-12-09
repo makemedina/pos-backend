@@ -53,7 +53,7 @@ function descifrar(guardado: string): string {
 
 // ---------- Graph API ----------
 
-async function graph(metodo: 'GET' | 'POST', ruta: string, token: string, cuerpo?: object) {
+export async function graph(metodo: 'GET' | 'POST', ruta: string, token: string, cuerpo?: object) {
   const respuesta = await fetch(`https://graph.facebook.com/${API_VERSION}/${ruta}`, {
     method: metodo,
     headers: { Authorization: `Bearer ${token}`, ...(cuerpo ? { 'Content-Type': 'application/json' } : {}) },
@@ -144,7 +144,7 @@ export async function conectarWhatsapp(codigo: string, wabaIdVentana?: string, p
  * pertenece la app"). El token se genera en Configuracion del negocio >
  * Usuarios del sistema, con la cuenta de WhatsApp y la app asignadas.
  */
-export async function conectarConToken(token: string, wabaIdDado?: string) {
+export async function conectarConToken(token: string, wabaIdDado?: string, phoneNumberIdDado?: string) {
   if (!datosParaConectar()) throw new WhatsappNoConfiguradoError();
   const params = new URLSearchParams({ input_token: token, access_token: `${APP_ID}|${APP_SECRET}` });
   const respuesta = await fetch(`https://graph.facebook.com/${API_VERSION}/debug_token?${params}`, {
@@ -158,19 +158,20 @@ export async function conectarConToken(token: string, wabaIdDado?: string) {
   if (String(datos.app_id) !== String(APP_ID)) {
     throw new Error('Ese token es de otra app. Generalo eligiendo la app "Mr Carnes POS".');
   }
-  return guardarConexion(token, wabaIdDado);
+  return guardarConexion(token, wabaIdDado, phoneNumberIdDado, false);
 }
 
-async function guardarConexion(token: string, wabaIdDado?: string, phoneNumberIdDado?: string) {
+async function guardarConexion(token: string, wabaIdDado?: string, phoneNumberIdDado?: string, coexistencia = true) {
   const { wabaId, phoneNumberId } = await cuentaDelToken(token, wabaIdDado, phoneNumberIdDado);
   await graph('POST', `${wabaId}/subscribed_apps`, token);
 
   await prisma.conexionWhatsapp.upsert({
     where: { id: 'principal' },
-    update: { wabaId, phoneNumberId, tokenCifrado: cifrar(token), conectadoEn: new Date(), sincronizadoEn: null, datasetId: null, ultimoError: null },
-    create: { wabaId, phoneNumberId, tokenCifrado: cifrar(token) },
+    update: { wabaId, phoneNumberId, tokenCifrado: cifrar(token), conectadoEn: new Date(), sincronizadoEn: null, datasetId: null, ultimoError: null, coexistencia },
+    create: { wabaId, phoneNumberId, tokenCifrado: cifrar(token), coexistencia },
   });
   cacheConexion = null;
+  cacheChats = null;
 
   // Lo que sigue puede fallar sin perder la conexion: queda en ultimoError
   // y se reintenta desde la pantalla.
@@ -185,7 +186,8 @@ export async function completarConexion() {
   const errores: string[] = [];
   const cambios: { sincronizadoEn?: Date; datasetId?: string } = {};
 
-  if (!conexion.sincronizadoEn) {
+  // Un numero de la API no tiene app del celular que sincronizar.
+  if (!conexion.sincronizadoEn && conexion.coexistencia) {
     try {
       await sincronizarApp(conexion.phoneNumberId, token);
       cambios.sincronizadoEn = new Date();
@@ -203,6 +205,7 @@ export async function completarConexion() {
   }
 
   cacheConexion = null;
+  cacheChats = null;
   return estadoConexion(
     await prisma.conexionWhatsapp.update({
       where: { id: 'principal' },
@@ -218,9 +221,10 @@ function estadoConexion(conexion: {
   conectadoEn: Date;
   sincronizadoEn: Date | null;
   ultimoError: string | null;
+  coexistencia: boolean;
 }) {
-  const { wabaId, phoneNumberId, datasetId, conectadoEn, sincronizadoEn, ultimoError } = conexion;
-  return { wabaId, phoneNumberId, datasetId, conectadoEn, sincronizadoEn, ultimoError };
+  const { wabaId, phoneNumberId, datasetId, conectadoEn, sincronizadoEn, ultimoError, coexistencia } = conexion;
+  return { wabaId, phoneNumberId, datasetId, conectadoEn, sincronizadoEn, ultimoError, coexistencia };
 }
 
 export async function obtenerEstadoWhatsapp() {
@@ -240,4 +244,38 @@ export async function conexionParaEventos() {
   if (!conexion?.datasetId) return null;
   cacheConexion = { wabaId: conexion.wabaId, datasetId: conexion.datasetId, token: descifrar(conexion.tokenCifrado) };
   return cacheConexion;
+}
+
+// ---------- para los chats del numero de la API ----------
+
+let cacheChats: { phoneNumberId: string; token: string } | null = null;
+
+/** Numero y token para mandar mensajes; null si no hay numero conectado. */
+export async function conexionParaChats() {
+  if (cacheChats) return cacheChats;
+  if (!APP_SECRET) return null;
+  const conexion = await prisma.conexionWhatsapp.findUnique({ where: { id: 'principal' } });
+  if (!conexion) return null;
+  cacheChats = { phoneNumberId: conexion.phoneNumberId, token: descifrar(conexion.tokenCifrado) };
+  return cacheChats;
+}
+
+/** Como lo ve Meta: si esta dado de alta en la API, nombre aprobado, calidad. */
+export async function estadoNumero() {
+  const conexion = await conexionParaChats();
+  if (!conexion) return null;
+  const campos = 'display_phone_number,verified_name,name_status,status,platform_type,quality_rating,code_verification_status';
+  return graph('GET', `${conexion.phoneNumberId}?fields=${campos}`, conexion.token);
+}
+
+/**
+ * Da de alta el numero en la API. El PIN de 6 digitos es la verificacion
+ * en dos pasos del numero: se fija aqui la primera vez y Meta lo pide si
+ * algun dia se vuelve a registrar.
+ */
+export async function registrarNumero(pin: string) {
+  const conexion = await conexionParaChats();
+  if (!conexion) throw new Error('Todavia no hay un numero conectado.');
+  await graph('POST', `${conexion.phoneNumberId}/register`, conexion.token, { messaging_product: 'whatsapp', pin });
+  return estadoNumero();
 }

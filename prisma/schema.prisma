@@ -794,6 +794,55 @@ model ConexionWhatsapp {
   // dentro de las 24 h siguientes a conectar.
   sincronizadoEn DateTime?
   ultimoError    String?
+  // false = numero dado de alta directo en la API (conectado con token de
+  // usuario del sistema): no hay app del celular que sincronizar.
+  coexistencia   Boolean   @default(true)
+}
+
+// Chats del numero de WhatsApp conectado a la API (el de los anuncios).
+// Ese numero no se puede usar en la app del celular: se atiende desde
+// la pantalla Chats del POS. Llegan por el webhook (whatsappWebhook.ts).
+model ChatWhatsapp {
+  id               String    @id @default(uuid())
+  // wa_id tal como lo manda Meta (ej. 5216671234567); a ese se responde.
+  telefono         String    @unique
+  // Nombre de perfil de WhatsApp del cliente.
+  nombre           String?
+  ultimoMensajeEn  DateTime  @default(now())
+  // Ultimo mensaje del cliente: se le puede escribir libre hasta 24 h despues.
+  ultimoEntranteEn DateTime?
+  ultimoTexto      String?
+  noLeidos         Int       @default(0)
+  // Titulo del anuncio por el que escribio la primera vez, si vino de uno.
+  anuncio          String?
+  creadoEn         DateTime  @default(now())
+  mensajes         MensajeChatWhatsapp[]
+
+  @@index([ultimoMensajeEn])
+}
+
+model MensajeChatWhatsapp {
+  id            String       @id @default(uuid())
+  chatId        String
+  chat          ChatWhatsapp @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  // Id del mensaje en WhatsApp (wamid); Meta puede reenviar el mismo webhook.
+  waId          String?      @unique
+  entrante      Boolean
+  // text, image, audio, video, document, sticker, location, ...
+  tipo          String
+  texto         String?
+  mediaId       String?
+  mediaMime     String?
+  nombreArchivo String?
+  // Solo salientes: sent | delivered | read | failed.
+  estado        String?
+  error         String?
+  usuarioId     String?
+  usuarioNombre String?
+  enviadoEn     DateTime     @default(now())
+
+  @@index([chatId, enviadoEn])
+  @@index([mediaId])
 }
 
 // Bitacora de seguridad (SOC 2 CC7.2 / ISO 27001 A.8.15): quien hizo que

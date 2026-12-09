@@ -155,7 +155,8 @@ import {
 } from '../services/admin.service';
 import { obtenerConfiguracion, actualizarConfiguracion, SaldoBancoInsuficienteError } from '../services/configuracion.service';
 import { crearBackup, listarBackups, descargarBackup, eliminarBackup, restaurarBackup, BackupNoConfiguradoError } from '../services/backup.service';
-import { obtenerEstadoWhatsapp, conectarWhatsapp, conectarConToken, completarConexion, WhatsappNoConfiguradoError } from '../services/whatsappConexion.service';
+import { obtenerEstadoWhatsapp, conectarWhatsapp, conectarConToken, completarConexion, WhatsappNoConfiguradoError, estadoNumero, registrarNumero } from '../services/whatsappConexion.service';
+import { listarChats, totalNoLeidos, abrirChat, enviarTexto, descargarMedia, FueraDeVentanaError } from '../services/whatsappChats.service';
 
 export const router = Router();
 
@@ -341,19 +342,96 @@ router.post('/admin/whatsapp/conectar', requiereAdmin, async (req, res) => {
 });
 
 router.post('/admin/whatsapp/conectar-token', requiereAdmin, async (req, res) => {
-  const { token, wabaId } = req.body ?? {};
+  const { token, wabaId, phoneNumberId } = req.body ?? {};
   const limpio = typeof token === 'string' ? token.trim() : '';
   if (!/^[A-Za-z0-9]{50,}$/.test(limpio)) {
     return res.status(400).json({ error: 'Pega el token completo del usuario del sistema.' });
   }
-  const waba = /^\d+$/.test(String(wabaId ?? '').trim()) ? String(wabaId).trim() : undefined;
+  const id = (valor: unknown) => (/^\d+$/.test(String(valor ?? '').trim()) ? String(valor).trim() : undefined);
   try {
-    res.json(await conectarConToken(limpio, waba));
+    res.json(await conectarConToken(limpio, id(wabaId), id(phoneNumberId)));
   } catch (err) {
     if (err instanceof WhatsappNoConfiguradoError) return res.status(503).json({ error: err.message });
     // El mensaje nunca incluye el token: solo rutas de Graph y textos de Meta.
     console.error('[whatsapp] conectar con token', (err as Error).message);
     res.status(502).json({ error: (err as Error).message || 'Meta rechazo la conexion.' });
+  }
+});
+
+router.get('/admin/whatsapp/numero', requiereAdmin, async (_req, res) => {
+  try {
+    res.json(await estadoNumero());
+  } catch (err) {
+    res.status(502).json({ error: (err as Error).message });
+  }
+});
+
+router.post('/admin/whatsapp/registrar', requiereAdmin, async (req, res) => {
+  const pin = String(req.body?.pin ?? '');
+  if (!/^\d{6}$/.test(pin)) return res.status(400).json({ error: 'El PIN debe ser de 6 números.' });
+  try {
+    res.json(await registrarNumero(pin));
+  } catch (err) {
+    console.error('[whatsapp] registrar numero', (err as Error).message);
+    res.status(502).json({ error: (err as Error).message });
+  }
+});
+
+// ---------- CHATS DE WHATSAPP (numero de los anuncios) ----------
+
+router.get('/whatsapp/chats', async (_req, res) => {
+  try {
+    res.json(await listarChats());
+  } catch (err) {
+    console.error('[whatsapp] chats', err);
+    res.status(500).json({ error: 'No se pudieron cargar los chats.' });
+  }
+});
+
+router.get('/whatsapp/no-leidos', async (_req, res) => {
+  try {
+    res.json({ total: await totalNoLeidos() });
+  } catch {
+    res.json({ total: 0 });
+  }
+});
+
+router.get('/whatsapp/chats/:id', async (req, res) => {
+  try {
+    const chat = await abrirChat(req.params.id);
+    if (!chat) return res.status(404).json({ error: 'No existe ese chat.' });
+    res.json(chat);
+  } catch (err) {
+    console.error('[whatsapp] abrir chat', err);
+    res.status(500).json({ error: 'No se pudo abrir el chat.' });
+  }
+});
+
+router.post('/whatsapp/chats/:id/mensajes', async (req, res) => {
+  const texto = typeof req.body?.texto === 'string' ? req.body.texto.trim() : '';
+  if (!texto) return res.status(400).json({ error: 'Escribe el mensaje.' });
+  if (texto.length > 4096) return res.status(400).json({ error: 'El mensaje es demasiado largo (máximo 4096 letras).' });
+  try {
+    const mensaje = await enviarTexto(req.params.id, texto, { id: req.usuario!.id, nombre: req.usuario!.nombre });
+    if (!mensaje) return res.status(404).json({ error: 'No existe ese chat.' });
+    res.json(mensaje);
+  } catch (err) {
+    if (err instanceof FueraDeVentanaError) return res.status(409).json({ error: err.message, code: 'FUERA_DE_VENTANA' });
+    console.error('[whatsapp] enviar', (err as Error).message);
+    res.status(502).json({ error: (err as Error).message || 'WhatsApp no aceptó el mensaje.' });
+  }
+});
+
+router.get('/whatsapp/media/:mediaId', async (req, res) => {
+  if (!/^\d+$/.test(req.params.mediaId)) return res.status(400).json({ error: 'Archivo no válido.' });
+  try {
+    const archivo = await descargarMedia(req.params.mediaId);
+    if (!archivo) return res.status(404).json({ error: 'No se encontró el archivo.' });
+    res.setHeader('Content-Type', archivo.mime);
+    res.send(archivo.datos);
+  } catch (err) {
+    console.error('[whatsapp] media', (err as Error).message);
+    res.status(502).json({ error: 'No se pudo descargar el archivo.' });
   }
 });
 

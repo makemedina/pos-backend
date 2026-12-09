@@ -1,0 +1,334 @@
+import { prisma } from '../prisma';
+import { conexionParaChats, graph } from './whatsappConexion.service';
+import { normalizarTelefono } from './metaCapi.service';
+import { enviarPush } from './push.service';
+
+// Chats del numero de WhatsApp dado de alta en la API (el de los anuncios
+// de "clic a WhatsApp"). Ese numero no funciona en la app del celular: los
+// mensajes llegan por el webhook y se contestan desde la pantalla Chats.
+//
+// Reglas de Meta: se puede escribir libre hasta 24 h despues del ultimo
+// mensaje del cliente. Pasado eso solo con plantillas aprobadas (no las
+// manejamos todavia).
+
+const VENTANA_MS = 24 * 60 * 60 * 1000;
+
+export class FueraDeVentanaError extends Error {
+  constructor() {
+    super('Pasaron más de 24 horas desde el último mensaje del cliente. WhatsApp no deja escribirle hasta que él vuelva a escribir.');
+  }
+}
+
+// ---------- webhook ----------
+
+const ORDEN_ESTADO: Record<string, number> = { sent: 1, delivered: 2, read: 3 };
+
+/** Texto, media y tipo de un mensaje entrante, para guardarlo y mostrarlo. */
+function contenido(m: any): { tipo: string; texto: string | null; mediaId?: string; mediaMime?: string; nombreArchivo?: string } {
+  const tipo = String(m?.type ?? 'unknown');
+  const media = m?.[tipo];
+  switch (tipo) {
+    case 'text':
+      return { tipo, texto: m.text?.body ?? '' };
+    case 'image':
+    case 'video':
+    case 'audio':
+    case 'document':
+    case 'sticker':
+      return {
+        tipo,
+        texto: media?.caption ?? null,
+        mediaId: media?.id,
+        mediaMime: media?.mime_type,
+        nombreArchivo: media?.filename,
+      };
+    case 'location': {
+      const l = m.location ?? {};
+      const lugar = [l.name, l.address].filter(Boolean).join(', ');
+      return { tipo, texto: `📍 ${lugar ? lugar + ' — ' : ''}https://maps.google.com/?q=${l.latitude},${l.longitude}` };
+    }
+    case 'contacts':
+      return {
+        tipo,
+        texto: (m.contacts ?? [])
+          .map((c: any) => `👤 ${c.name?.formatted_name ?? ''} ${(c.phones ?? []).map((p: any) => p.phone).join(' ')}`.trim())
+          .join('\n'),
+      };
+    case 'button':
+      return { tipo, texto: m.button?.text ?? '' };
+    case 'interactive':
+      return { tipo, texto: m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? '' };
+    case 'reaction':
+      return { tipo, texto: m.reaction?.emoji ? `Reaccionó ${m.reaction.emoji}` : 'Quitó su reacción' };
+    default:
+      return { tipo, texto: 'Mensaje que el sistema todavía no sabe mostrar. Revísalo en el celular del cliente si hace falta.' };
+  }
+}
+
+function resumen(tipo: string, texto: string | null): string {
+  const etiquetas: Record<string, string> = {
+    image: '📷 Foto',
+    video: '🎥 Video',
+    audio: '🎤 Audio',
+    document: '📄 Documento',
+    sticker: 'Sticker',
+  };
+  const base = etiquetas[tipo];
+  if (base) return texto ? `${base}: ${texto}` : base;
+  return (texto ?? '').slice(0, 200);
+}
+
+/** Usuarios que reciben el aviso de un chat nuevo: los que tienen notificaciones activas. */
+async function avisarChatNuevo(nombre: string, texto: string, chatId: string) {
+  const suscritos = await prisma.pushSubscription.findMany({ select: { usuarioId: true }, distinct: ['usuarioId'] });
+  await Promise.all(
+    suscritos.map((s) =>
+      enviarPush(s.usuarioId, { title: `WhatsApp: ${nombre}`, body: texto.slice(0, 120), tag: `chat-${chatId}`, url: '/' }),
+    ),
+  );
+}
+
+/**
+ * Guarda lo que trae un webhook para el numero de la API: mensajes nuevos
+ * de clientes y cambios de estado (entregado, leido, fallo) de los que
+ * mandamos. Lo de otros numeros de la cuenta se ignora.
+ */
+export async function procesarWebhookChats(cuerpo: any) {
+  const conexion = await conexionParaChats();
+  if (!conexion) return;
+
+  for (const entrada of cuerpo?.entry ?? []) {
+    for (const cambio of entrada?.changes ?? []) {
+      const valor = cambio?.value;
+      if (cambio?.field !== 'messages' || valor?.metadata?.phone_number_id !== conexion.phoneNumberId) continue;
+
+      const nombres = new Map<string, string>();
+      for (const c of valor.contacts ?? []) {
+        if (c?.wa_id && c?.profile?.name) nombres.set(String(c.wa_id), String(c.profile.name));
+      }
+
+      for (const m of valor.messages ?? []) {
+        if (!m?.id || !m?.from) continue;
+        const yaExiste = await prisma.mensajeChatWhatsapp.findUnique({ where: { waId: m.id }, select: { id: true } });
+        if (yaExiste) continue;
+
+        const telefono = String(m.from);
+        const segundos = Number(m.timestamp);
+        const fecha = Number.isFinite(segundos) && segundos > 0 ? new Date(segundos * 1000) : new Date();
+        const c = contenido(m);
+        const nombre = nombres.get(telefono) ?? null;
+        const anuncio = m.referral ? (m.referral.headline || m.referral.body || 'Anuncio') : null;
+
+        const previo = await prisma.chatWhatsapp.findUnique({ where: { telefono }, select: { noLeidos: true } });
+        const chat = await prisma.chatWhatsapp.upsert({
+          where: { telefono },
+          create: {
+            telefono,
+            nombre,
+            ultimoMensajeEn: fecha,
+            ultimoEntranteEn: fecha,
+            ultimoTexto: resumen(c.tipo, c.texto),
+            noLeidos: 1,
+            anuncio,
+          },
+          update: {
+            ...(nombre ? { nombre } : {}),
+            ...(anuncio ? { anuncio } : {}),
+            ultimoMensajeEn: fecha,
+            ultimoEntranteEn: fecha,
+            ultimoTexto: resumen(c.tipo, c.texto),
+            noLeidos: { increment: 1 },
+          },
+        });
+        await prisma.mensajeChatWhatsapp.create({
+          data: {
+            chatId: chat.id,
+            waId: m.id,
+            entrante: true,
+            tipo: c.tipo,
+            texto: anuncio ? `${c.texto ?? ''}${c.texto ? '\n' : ''}(desde el anuncio: ${anuncio})` : c.texto,
+            mediaId: c.mediaId ?? null,
+            mediaMime: c.mediaMime ?? null,
+            nombreArchivo: c.nombreArchivo ?? null,
+            enviadoEn: fecha,
+          },
+        });
+
+        // Un aviso por chat sin leer, no uno por mensaje.
+        if (!previo || previo.noLeidos === 0) {
+          avisarChatNuevo(chat.nombre ?? telefono, resumen(c.tipo, c.texto), chat.id).catch((err) =>
+            console.error('[whatsapp] aviso push', err?.message ?? err),
+          );
+        }
+      }
+
+      for (const s of valor.statuses ?? []) {
+        if (!s?.id || !s?.status) continue;
+        const mensaje = await prisma.mensajeChatWhatsapp.findUnique({ where: { waId: s.id }, select: { id: true, estado: true } });
+        if (!mensaje) continue;
+        if (s.status === 'failed') {
+          const e = s.errors?.[0];
+          await prisma.mensajeChatWhatsapp.update({
+            where: { id: mensaje.id },
+            data: { estado: 'failed', error: e ? `${e.title ?? ''} ${e.error_data?.details ?? e.message ?? ''}`.trim() : 'No se entregó' },
+          });
+        } else if ((ORDEN_ESTADO[s.status] ?? 0) > (ORDEN_ESTADO[mensaje.estado ?? ''] ?? 0)) {
+          await prisma.mensajeChatWhatsapp.update({ where: { id: mensaje.id }, data: { estado: s.status } });
+        }
+      }
+    }
+  }
+}
+
+// ---------- pantalla Chats ----------
+
+/** Cliente registrado con ese telefono (por los ultimos 10 digitos), si hay. */
+async function clientesPorTelefono(): Promise<Map<string, { id: string; nombre: string }>> {
+  const clientes = await prisma.cliente.findMany({ select: { id: true, nombre: true, telefono: true } });
+  const mapa = new Map<string, { id: string; nombre: string }>();
+  for (const c of clientes) {
+    const t = normalizarTelefono(c.telefono);
+    if (t) mapa.set(t, { id: c.id, nombre: c.nombre });
+  }
+  return mapa;
+}
+
+function ventanaAbiertaHasta(ultimoEntranteEn: Date | null): Date | null {
+  if (!ultimoEntranteEn) return null;
+  const hasta = new Date(ultimoEntranteEn.getTime() + VENTANA_MS);
+  return hasta > new Date() ? hasta : null;
+}
+
+export async function listarChats() {
+  const [chats, clientes] = await Promise.all([
+    prisma.chatWhatsapp.findMany({ orderBy: { ultimoMensajeEn: 'desc' }, take: 200 }),
+    clientesPorTelefono(),
+  ]);
+  return chats.map((c) => ({
+    id: c.id,
+    telefono: c.telefono,
+    nombre: c.nombre,
+    cliente: clientes.get(normalizarTelefono(c.telefono) ?? '') ?? null,
+    ultimoMensajeEn: c.ultimoMensajeEn,
+    ultimoTexto: c.ultimoTexto,
+    noLeidos: c.noLeidos,
+    anuncio: c.anuncio,
+    ventanaHasta: ventanaAbiertaHasta(c.ultimoEntranteEn),
+  }));
+}
+
+export async function totalNoLeidos() {
+  const r = await prisma.chatWhatsapp.aggregate({ _sum: { noLeidos: true } });
+  return r._sum.noLeidos ?? 0;
+}
+
+/** Mensajes del chat (los ultimos 300) y lo marca como leido, tambien en el celular del cliente. */
+export async function abrirChat(chatId: string) {
+  const chat = await prisma.chatWhatsapp.findUnique({ where: { id: chatId } });
+  if (!chat) return null;
+  const mensajes = await prisma.mensajeChatWhatsapp.findMany({
+    where: { chatId },
+    orderBy: { enviadoEn: 'desc' },
+    take: 300,
+  });
+  mensajes.reverse();
+
+  if (chat.noLeidos > 0) {
+    await prisma.chatWhatsapp.update({ where: { id: chatId }, data: { noLeidos: 0 } });
+    const ultimoEntrante = [...mensajes].reverse().find((m) => m.entrante && m.waId);
+    const conexion = await conexionParaChats();
+    if (ultimoEntrante && conexion) {
+      graph('POST', `${conexion.phoneNumberId}/messages`, conexion.token, {
+        messaging_product: 'whatsapp',
+        status: 'read',
+        message_id: ultimoEntrante.waId,
+      }).catch(() => {}); // la palomita azul es cortesia; si falla no pasa nada
+    }
+  }
+
+  const cliente = (await clientesPorTelefono()).get(normalizarTelefono(chat.telefono) ?? '') ?? null;
+  return {
+    chat: {
+      id: chat.id,
+      telefono: chat.telefono,
+      nombre: chat.nombre,
+      cliente,
+      anuncio: chat.anuncio,
+      ventanaHasta: ventanaAbiertaHasta(chat.ultimoEntranteEn),
+    },
+    mensajes: mensajes.map((m) => ({
+      id: m.id,
+      entrante: m.entrante,
+      tipo: m.tipo,
+      texto: m.texto,
+      mediaId: m.mediaId,
+      mediaMime: m.mediaMime,
+      nombreArchivo: m.nombreArchivo,
+      estado: m.estado,
+      error: m.error,
+      usuarioNombre: m.usuarioNombre,
+      enviadoEn: m.enviadoEn,
+    })),
+  };
+}
+
+export async function enviarTexto(chatId: string, texto: string, usuario: { id: string; nombre: string }) {
+  const chat = await prisma.chatWhatsapp.findUnique({ where: { id: chatId } });
+  if (!chat) return null;
+  if (!ventanaAbiertaHasta(chat.ultimoEntranteEn)) throw new FueraDeVentanaError();
+  const conexion = await conexionParaChats();
+  if (!conexion) throw new Error('No hay un número de WhatsApp conectado.');
+
+  const respuesta = await graph('POST', `${conexion.phoneNumberId}/messages`, conexion.token, {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: chat.telefono,
+    type: 'text',
+    text: { body: texto, preview_url: true },
+  });
+  const waId: string | undefined = respuesta?.messages?.[0]?.id;
+  const ahora = new Date();
+  const [mensaje] = await prisma.$transaction([
+    prisma.mensajeChatWhatsapp.create({
+      data: {
+        chatId,
+        waId: waId ?? null,
+        entrante: false,
+        tipo: 'text',
+        texto,
+        estado: 'sent',
+        usuarioId: usuario.id,
+        usuarioNombre: usuario.nombre,
+        enviadoEn: ahora,
+      },
+    }),
+    prisma.chatWhatsapp.update({
+      where: { id: chatId },
+      data: { ultimoMensajeEn: ahora, ultimoTexto: `Tú: ${texto}`.slice(0, 200), noLeidos: 0 },
+    }),
+  ]);
+  return mensaje;
+}
+
+/**
+ * Descarga una foto, audio o documento de un mensaje. Solo media que esta
+ * en un mensaje guardado: no se usa como proxy abierto a la API de Meta.
+ */
+export async function descargarMedia(mediaId: string) {
+  const mensaje = await prisma.mensajeChatWhatsapp.findFirst({ where: { mediaId }, select: { id: true } });
+  if (!mensaje) return null;
+  const conexion = await conexionParaChats();
+  if (!conexion) return null;
+  const info = await graph('GET', mediaId, conexion.token);
+  if (!info?.url) return null;
+  const archivo = await fetch(info.url, {
+    headers: { Authorization: `Bearer ${conexion.token}` },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!archivo.ok) throw new Error(`No se pudo descargar el archivo de WhatsApp (${archivo.status}).`);
+  return {
+    mime: String(info.mime_type || archivo.headers.get('content-type') || 'application/octet-stream'),
+    datos: Buffer.from(await archivo.arrayBuffer()),
+  };
+}
+

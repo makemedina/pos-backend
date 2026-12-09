@@ -2,12 +2,14 @@ import express, { Router } from 'express';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { prisma } from '../prisma';
 import { normalizarTelefono } from '../services/metaCapi.service';
+import { procesarWebhookChats } from '../services/whatsappChats.service';
 
 // Webhook de la API de WhatsApp Cloud. Meta llama aqui por cada mensaje
 // que recibe el numero del negocio. Solo nos interesan los que abren un
 // chat desde un anuncio de "clic a WhatsApp": traen un objeto "referral"
 // con ctwa_clid, que se guarda para mandarlo despues con la compra (ver
-// metaCapi.service). Los mensajes en si no se guardan.
+// metaCapi.service). Ademas, los mensajes del numero de la API se guardan
+// como chats para contestarlos desde el POS (whatsappChats.service).
 //
 // Sin WHATSAPP_VERIFY_TOKEN y META_APP_SECRET el webhook responde 404 (la
 // sucursal que no lo use no expone nada).
@@ -72,8 +74,14 @@ whatsappWebhook.post('/', express.raw({ type: 'application/json', limit: '1mb' }
 
   // Se contesta 200 aunque falle el guardado: si no, Meta reintenta el
   // mismo webhook por horas. El error queda en el log.
+  let datos: any;
   try {
-    for (const mensaje of mensajesConReferido(JSON.parse(cuerpo.toString('utf8')))) {
+    datos = JSON.parse(cuerpo.toString('utf8'));
+  } catch {
+    return res.sendStatus(200);
+  }
+  try {
+    for (const mensaje of mensajesConReferido(datos)) {
       const telefono = normalizarTelefono(mensaje.from);
       if (!telefono) continue;
       const segundos = Number(mensaje.timestamp);
@@ -94,6 +102,11 @@ whatsappWebhook.post('/', express.raw({ type: 'application/json', limit: '1mb' }
     }
   } catch (err) {
     console.error('[whatsapp] webhook', err);
+  }
+  try {
+    await procesarWebhookChats(datos);
+  } catch (err) {
+    console.error('[whatsapp] webhook chats', err);
   }
   res.sendStatus(200);
 });
