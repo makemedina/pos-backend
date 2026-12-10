@@ -112,7 +112,29 @@ async function cuentaDelToken(token: string, wabaId?: string, phoneNumberId?: st
     });
     const datos: any = await respuesta.json().catch(() => ({}));
     const alcances: any[] = datos?.data?.granular_scopes ?? [];
-    wabaId = alcances.find((a) => a.scope === 'whatsapp_business_management')?.target_ids?.[0];
+    const cuentas: string[] = (alcances.find((a) => a.scope === 'whatsapp_business_management')?.target_ids ?? []).map(String);
+    // Con el numero dado, se busca la cuenta que lo tiene entre las que el
+    // token puede ver (el "Messaging Account ID" de Meta no siempre es el id
+    // de la cuenta que acepta la API).
+    if (phoneNumberId && cuentas.length) {
+      const vistos: string[] = [];
+      for (const cuenta of cuentas) {
+        const numeros = await graph('GET', `${cuenta}/phone_numbers?fields=id,display_phone_number`, token).catch(() => null);
+        for (const n of numeros?.data ?? []) {
+          if (String(n.id) === phoneNumberId) wabaId = cuenta;
+          vistos.push(String(n.display_phone_number ?? n.id));
+        }
+        if (wabaId) break;
+      }
+      if (!wabaId) {
+        throw new Error(
+          `El token no tiene acceso al numero ${phoneNumberId}. Solo ve: ${vistos.join(', ') || 'ningun numero'}. ` +
+            'Asigna la cuenta de WhatsApp de ese numero al usuario del sistema (con "Todo") y genera un token nuevo.',
+        );
+      }
+    } else {
+      wabaId = cuentas[0];
+    }
     if (!wabaId) {
       // Solo nombres de permisos e ids de cuentas (nada secreto), para diagnosticar.
       console.error('[whatsapp] token sin cuenta de WhatsApp; permisos:', JSON.stringify(alcances), datos?.data?.is_valid);
