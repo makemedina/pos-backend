@@ -839,6 +839,11 @@ model MensajeChatWhatsapp {
   error         String?
   usuarioId     String?
   usuarioNombre String?
+  // Mensaje al que responde (wamid), para mostrar la cita.
+  contextoWaId  String?
+  // Reaccion (emoji) que le puso el cliente y la que le pusimos nosotros.
+  reaccionCliente String?
+  reaccionNegocio String?
   enviadoEn     DateTime     @default(now())
 
   @@index([chatId, enviadoEn])

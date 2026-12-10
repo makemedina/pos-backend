@@ -109,6 +109,18 @@ export async function procesarWebhookChats(cuerpo: any) {
 
       for (const m of valor.messages ?? []) {
         if (!m?.id || !m?.from) continue;
+
+        // Una reaccion no es un mensaje nuevo: se pega al mensaje que reacciono.
+        if (m.type === 'reaction') {
+          const objetivo = m.reaction?.message_id;
+          if (objetivo) {
+            await prisma.mensajeChatWhatsapp.updateMany({
+              where: { waId: String(objetivo) },
+              data: { reaccionCliente: m.reaction?.emoji || null },
+            });
+          }
+          continue;
+        }
         const yaExiste = await prisma.mensajeChatWhatsapp.findUnique({ where: { waId: m.id }, select: { id: true } });
         if (yaExiste) continue;
 
@@ -150,6 +162,7 @@ export async function procesarWebhookChats(cuerpo: any) {
             mediaId: c.mediaId ?? null,
             mediaMime: c.mediaMime ?? null,
             nombreArchivo: c.nombreArchivo ?? null,
+            contextoWaId: m.context?.id ? String(m.context.id) : null,
             enviadoEn: fecha,
           },
         });
@@ -267,24 +280,47 @@ export async function abrirChat(chatId: string) {
       estado: m.estado,
       error: m.error,
       usuarioNombre: m.usuarioNombre,
+      waId: m.waId,
+      contextoWaId: m.contextoWaId,
+      reaccionCliente: m.reaccionCliente,
+      reaccionNegocio: m.reaccionNegocio,
       enviadoEn: m.enviadoEn,
     })),
   };
 }
 
-export async function enviarTexto(chatId: string, texto: string, usuario: { id: string; nombre: string }) {
+/** Chat listo para escribirle: existe, la ventana de 24 h sigue abierta y hay numero conectado. */
+async function chatParaEnviar(chatId: string) {
   const chat = await prisma.chatWhatsapp.findUnique({ where: { id: chatId } });
   if (!chat) return null;
   if (!ventanaAbiertaHasta(chat.ultimoEntranteEn)) throw new FueraDeVentanaError();
   const conexion = await conexionParaChats();
   if (!conexion) throw new Error('No hay un número de WhatsApp conectado.');
+  return { chat, conexion };
+}
 
+/** wamid del mensaje al que se responde (se recibe el id interno del POS). */
+async function contextoDe(chatId: string, respondeA?: string | null) {
+  if (!respondeA) return null;
+  const citado = await prisma.mensajeChatWhatsapp.findFirst({ where: { id: respondeA, chatId }, select: { waId: true } });
+  return citado?.waId ?? null;
+}
+
+/** Manda a Meta y guarda el mensaje saliente; deja el chat al dia. */
+async function mandarYGuardar(
+  chatId: string,
+  conexion: { phoneNumberId: string; token: string },
+  telefono: string,
+  contenido: object,
+  registro: { tipo: string; texto: string | null; mediaId?: string; mediaMime?: string; nombreArchivo?: string; contextoWaId: string | null },
+  usuario: { id: string; nombre: string },
+) {
   const respuesta = await graph('POST', `${conexion.phoneNumberId}/messages`, conexion.token, {
     messaging_product: 'whatsapp',
     recipient_type: 'individual',
-    to: chat.telefono,
-    type: 'text',
-    text: { body: texto, preview_url: true },
+    to: telefono,
+    ...(registro.contextoWaId ? { context: { message_id: registro.contextoWaId } } : {}),
+    ...contenido,
   });
   const waId: string | undefined = respuesta?.messages?.[0]?.id;
   const ahora = new Date();
@@ -294,8 +330,12 @@ export async function enviarTexto(chatId: string, texto: string, usuario: { id: 
         chatId,
         waId: waId ?? null,
         entrante: false,
-        tipo: 'text',
-        texto,
+        tipo: registro.tipo,
+        texto: registro.texto,
+        mediaId: registro.mediaId ?? null,
+        mediaMime: registro.mediaMime ?? null,
+        nombreArchivo: registro.nombreArchivo ?? null,
+        contextoWaId: registro.contextoWaId,
         estado: 'sent',
         usuarioId: usuario.id,
         usuarioNombre: usuario.nombre,
@@ -304,10 +344,106 @@ export async function enviarTexto(chatId: string, texto: string, usuario: { id: 
     }),
     prisma.chatWhatsapp.update({
       where: { id: chatId },
-      data: { ultimoMensajeEn: ahora, ultimoTexto: `Tú: ${texto}`.slice(0, 200), noLeidos: 0 },
+      data: { ultimoMensajeEn: ahora, ultimoTexto: `Tú: ${resumen(registro.tipo, registro.texto)}`.slice(0, 200), noLeidos: 0 },
     }),
   ]);
   return mensaje;
+}
+
+export async function enviarTexto(chatId: string, texto: string, usuario: { id: string; nombre: string }, respondeA?: string | null) {
+  const listo = await chatParaEnviar(chatId);
+  if (!listo) return null;
+  const contextoWaId = await contextoDe(chatId, respondeA);
+  return mandarYGuardar(
+    chatId,
+    listo.conexion,
+    listo.chat.telefono,
+    { type: 'text', text: { body: texto, preview_url: true } },
+    { tipo: 'text', texto, contextoWaId },
+    usuario,
+  );
+}
+
+export class ArchivoNoPermitidoError extends Error {}
+
+// Lo que acepta WhatsApp por tipo (tamaño en bytes). Lo que no cabe como
+// foto/video se manda como documento, igual que hace la app.
+const LIMITES = { image: 5 * 1024 * 1024, video: 16 * 1024 * 1024, audio: 16 * 1024 * 1024, document: 100 * 1024 * 1024 };
+const MIMES_AUDIO = ['audio/aac', 'audio/amr', 'audio/mpeg', 'audio/mp4', 'audio/ogg'];
+
+function tipoParaWhatsapp(mime: string, tamano: number, esNotaDeVoz: boolean): 'image' | 'video' | 'audio' | 'document' {
+  if ((mime === 'image/jpeg' || mime === 'image/png') && tamano <= LIMITES.image) return 'image';
+  if ((mime === 'video/mp4' || mime === 'video/3gpp') && tamano <= LIMITES.video) return 'video';
+  if (esNotaDeVoz || MIMES_AUDIO.includes(mime)) {
+    if (!MIMES_AUDIO.includes(mime)) throw new ArchivoNoPermitidoError('Este navegador grabó el audio en un formato que WhatsApp no acepta. Prueba desde Chrome o Safari actualizados.');
+    if (tamano > LIMITES.audio) throw new ArchivoNoPermitidoError('El audio pesa más de 16 MB.');
+    return 'audio';
+  }
+  if (tamano > LIMITES.document) throw new ArchivoNoPermitidoError('El archivo pesa más de 100 MB.');
+  return 'document';
+}
+
+/** Sube el archivo a Meta (queda 30 dias) y lo manda: foto, video, audio o documento. */
+export async function enviarArchivo(
+  chatId: string,
+  archivo: { datos: Buffer; mime: string; nombre: string },
+  usuario: { id: string; nombre: string },
+  opciones: { texto?: string | null; respondeA?: string | null; notaDeVoz?: boolean },
+) {
+  const listo = await chatParaEnviar(chatId);
+  if (!listo) return null;
+  // "audio/mp4;codecs=..." -> "audio/mp4"
+  const mime = archivo.mime.split(';')[0]!.trim().toLowerCase();
+  const tipo = tipoParaWhatsapp(mime, archivo.datos.length, !!opciones.notaDeVoz);
+
+  const form = new FormData();
+  form.append('messaging_product', 'whatsapp');
+  form.append('type', mime);
+  form.append('file', new Blob([new Uint8Array(archivo.datos)], { type: mime }), archivo.nombre);
+  const subida = await fetch(`https://graph.facebook.com/${process.env.META_API_VERSION || 'v24.0'}/${listo.conexion.phoneNumberId}/media`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${listo.conexion.token}` },
+    body: form,
+    signal: AbortSignal.timeout(60_000),
+  });
+  const datosSubida: any = await subida.json().catch(() => ({}));
+  if (!subida.ok || !datosSubida?.id) {
+    const e = datosSubida?.error;
+    throw new Error(`WhatsApp no aceptó el archivo: ${e?.error_user_msg || e?.message || subida.status}`);
+  }
+  const mediaId = String(datosSubida.id);
+
+  // El audio no lleva texto; el resto si (pie de foto / nombre del documento).
+  const pie = tipo === 'audio' ? null : opciones.texto?.trim() || null;
+  const cuerpo: Record<string, unknown> = { id: mediaId };
+  if (pie) cuerpo.caption = pie;
+  if (tipo === 'document') cuerpo.filename = archivo.nombre;
+
+  const contextoWaId = await contextoDe(chatId, opciones.respondeA);
+  return mandarYGuardar(
+    chatId,
+    listo.conexion,
+    listo.chat.telefono,
+    { type: tipo, [tipo]: cuerpo },
+    { tipo, texto: pie, mediaId, mediaMime: mime, nombreArchivo: tipo === 'document' ? archivo.nombre : undefined, contextoWaId },
+    usuario,
+  );
+}
+
+/** Pone (o quita, con emoji vacio) nuestra reaccion a un mensaje del chat. */
+export async function reaccionar(chatId: string, mensajeId: string, emoji: string) {
+  const mensaje = await prisma.mensajeChatWhatsapp.findFirst({ where: { id: mensajeId, chatId } });
+  if (!mensaje?.waId) return null;
+  const listo = await chatParaEnviar(chatId);
+  if (!listo) return null;
+  await graph('POST', `${listo.conexion.phoneNumberId}/messages`, listo.conexion.token, {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: listo.chat.telefono,
+    type: 'reaction',
+    reaction: { message_id: mensaje.waId, emoji },
+  });
+  return prisma.mensajeChatWhatsapp.update({ where: { id: mensaje.id }, data: { reaccionNegocio: emoji || null } });
 }
 
 /**

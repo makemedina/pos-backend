@@ -132,6 +132,8 @@ import {
 import { TipoFotoInvalidoError } from '../services/imagenesR2.service';
 
 const subidaComprobante = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
+// Fotos, videos, audios y documentos que se mandan por WhatsApp desde Chats.
+const subidaWhatsapp = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 import { registrarDeposito, listarDepositos, cancelarDeposito, obtenerDepositoPorId, puedeVerDeposito, subirFotoComprobanteDeposito, descargarFotoComprobanteDeposito, MontoDepositoInvalidoError, DepositoYaCanceladoError, AutorizacionCancelacionDepositoInvalidaError } from '../services/depositos.service';
 import {
   crearCotizacion,
@@ -156,7 +158,7 @@ import {
 import { obtenerConfiguracion, actualizarConfiguracion, SaldoBancoInsuficienteError } from '../services/configuracion.service';
 import { crearBackup, listarBackups, descargarBackup, eliminarBackup, restaurarBackup, BackupNoConfiguradoError } from '../services/backup.service';
 import { obtenerEstadoWhatsapp, conectarWhatsapp, conectarConToken, completarConexion, WhatsappNoConfiguradoError, estadoNumero, registrarNumero } from '../services/whatsappConexion.service';
-import { listarChats, totalNoLeidos, abrirChat, enviarTexto, descargarMedia, FueraDeVentanaError } from '../services/whatsappChats.service';
+import { listarChats, totalNoLeidos, abrirChat, enviarTexto, enviarArchivo, reaccionar, descargarMedia, FueraDeVentanaError, ArchivoNoPermitidoError } from '../services/whatsappChats.service';
 
 export const router = Router();
 
@@ -412,13 +414,54 @@ router.post('/whatsapp/chats/:id/mensajes', async (req, res) => {
   if (!texto) return res.status(400).json({ error: 'Escribe el mensaje.' });
   if (texto.length > 4096) return res.status(400).json({ error: 'El mensaje es demasiado largo (máximo 4096 letras).' });
   try {
-    const mensaje = await enviarTexto(req.params.id, texto, { id: req.usuario!.id, nombre: req.usuario!.nombre });
+    const respondeA = typeof req.body?.respondeA === 'string' ? req.body.respondeA : null;
+    const mensaje = await enviarTexto(req.params.id, texto, { id: req.usuario!.id, nombre: req.usuario!.nombre }, respondeA);
     if (!mensaje) return res.status(404).json({ error: 'No existe ese chat.' });
     res.json(mensaje);
   } catch (err) {
     if (err instanceof FueraDeVentanaError) return res.status(409).json({ error: err.message, code: 'FUERA_DE_VENTANA' });
     console.error('[whatsapp] enviar', (err as Error).message);
     res.status(502).json({ error: (err as Error).message || 'WhatsApp no aceptó el mensaje.' });
+  }
+});
+
+router.post('/whatsapp/chats/:id/archivo', (req, res, next) => {
+  subidaWhatsapp.single('archivo')(req, res, (err: any) => {
+    if (err?.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'El archivo pesa más de 25 MB.' });
+    if (err) return next(err);
+    next();
+  });
+}, async (req, res) => {
+  const archivo = req.file;
+  if (!archivo) return res.status(400).json({ error: 'Falta el archivo.' });
+  const texto = typeof req.body?.texto === 'string' ? req.body.texto.slice(0, 1024) : null;
+  try {
+    const mensaje = await enviarArchivo(
+      req.params.id,
+      { datos: archivo.buffer, mime: archivo.mimetype || 'application/octet-stream', nombre: archivo.originalname || 'archivo' },
+      { id: req.usuario!.id, nombre: req.usuario!.nombre },
+      { texto, respondeA: typeof req.body?.respondeA === 'string' ? req.body.respondeA : null, notaDeVoz: req.body?.notaDeVoz === '1' },
+    );
+    if (!mensaje) return res.status(404).json({ error: 'No existe ese chat.' });
+    res.json(mensaje);
+  } catch (err) {
+    if (err instanceof FueraDeVentanaError) return res.status(409).json({ error: err.message, code: 'FUERA_DE_VENTANA' });
+    if (err instanceof ArchivoNoPermitidoError) return res.status(400).json({ error: err.message });
+    console.error('[whatsapp] enviar archivo', (err as Error).message);
+    res.status(502).json({ error: (err as Error).message || 'WhatsApp no aceptó el archivo.' });
+  }
+});
+
+router.post('/whatsapp/chats/:id/mensajes/:mensajeId/reaccion', async (req, res) => {
+  const emoji = typeof req.body?.emoji === 'string' ? req.body.emoji.slice(0, 16) : '';
+  try {
+    const mensaje = await reaccionar(req.params.id, req.params.mensajeId, emoji);
+    if (!mensaje) return res.status(404).json({ error: 'No se encontró el mensaje.' });
+    res.json({ ok: true });
+  } catch (err) {
+    if (err instanceof FueraDeVentanaError) return res.status(409).json({ error: err.message, code: 'FUERA_DE_VENTANA' });
+    console.error('[whatsapp] reaccion', (err as Error).message);
+    res.status(502).json({ error: (err as Error).message || 'WhatsApp no aceptó la reacción.' });
   }
 });
 
