@@ -245,3 +245,69 @@ export async function obtenerDetalleVenta(ventaId: string) {
     correcciones: await correccionesDe(venta.id),
   };
 }
+
+interface FiltrosPagosRecibidos {
+  periodo?: string;
+  desde?: string;
+  hasta?: string;
+  clienteId?: string;
+  metodoPago?: string;
+  incluirCancelados?: boolean;
+}
+
+/**
+ * Detalle de cobranza: cada pago de cliente recibido en el periodo (por
+ * la fecha del PAGO, no de la nota), con la nota (folio) a la que se
+ * aplico. Un pago repartido entre varias notas sale como un renglon por
+ * nota (cada PagoVenta es de una sola nota). Excluye pagos de notas
+ * canceladas y, salvo que se pida, los pagos cancelados.
+ */
+export async function listarPagosRecibidos(filtros: FiltrosPagosRecibidos) {
+  const { inicio, fin } = obtenerRango(filtros.periodo || 'mes', filtros.desde, filtros.hasta);
+
+  const pagos = await prisma.pagoVenta.findMany({
+    where: {
+      fecha: { gte: inicio, lte: fin },
+      ...(filtros.incluirCancelados ? {} : { cancelado: false }),
+      ...(filtros.metodoPago ? { metodoPago: filtros.metodoPago } : {}),
+      venta: {
+        cancelada: false,
+        ...(filtros.clienteId ? { clienteId: filtros.clienteId } : {}),
+      },
+    },
+    include: {
+      venta: { include: { cliente: true } },
+      registradoPor: { select: { nombre: true } },
+    },
+    orderBy: { fecha: 'desc' },
+  });
+
+  const unDia = 24 * 60 * 60 * 1000;
+  return pagos.map((p) => {
+    const inicioNota = new Date(p.venta.fecha);
+    inicioNota.setHours(0, 0, 0, 0);
+    const inicioPago = new Date(p.fecha);
+    inicioPago.setHours(0, 0, 0, 0);
+    return {
+      id: p.id,
+      fecha: p.fecha,
+      monto: Number(p.monto),
+      metodoPago: p.metodoPago,
+      cancelado: p.cancelado,
+      canceladoEn: p.canceladoEn,
+      grupoPagoId: p.grupoPagoId,
+      registradoPor: p.registradoPor?.nombre ?? null,
+      // Dias entre la nota y el pago (0 = se pago el mismo dia de la venta).
+      diasDespuesDeLaNota: Math.round((inicioPago.getTime() - inicioNota.getTime()) / unDia),
+      venta: {
+        id: p.venta.id,
+        folio: p.venta.folio,
+        fecha: p.venta.fecha,
+        total: Number(p.venta.total),
+        saldoPendiente: Number(p.venta.saldoPendiente),
+        estadoPago: p.venta.estadoPago,
+      },
+      cliente: { id: p.venta.cliente.id, nombre: p.venta.cliente.nombre, telefono: p.venta.cliente.telefono },
+    };
+  });
+}

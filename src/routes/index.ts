@@ -145,7 +145,7 @@ import {
   CotizacionYaResueltaError,
 } from '../services/cotizaciones.service';
 import { obtenerDashboard } from '../services/dashboard.service';
-import { listarHistorialVentas, obtenerDetalleVenta } from '../services/historial.service';
+import { listarHistorialVentas, obtenerDetalleVenta, listarPagosRecibidos } from '../services/historial.service';
 import { requireAuth, requiereAdmin, requierePermiso } from '../middleware/auth';
 import {
   ejecutarReset,
@@ -2669,6 +2669,25 @@ router.get('/historial/ventas', async (req, res) => {
 });
 
 // ---------- CARTERA ----------
+
+// Detalle de cobranza: pagos de clientes recibidos en un periodo, con la
+// nota a la que se aplico cada uno.
+router.get('/cobranza/pagos', requierePermiso('puedeVerCarteraGeneral'), async (req, res) => {
+  try {
+    const pagos = await listarPagosRecibidos({
+      periodo: req.query.periodo as string | undefined,
+      desde: req.query.desde as string | undefined,
+      hasta: req.query.hasta as string | undefined,
+      clienteId: req.query.clienteId as string | undefined,
+      metodoPago: req.query.metodoPago as string | undefined,
+      incluirCancelados: req.query.incluirCancelados === 'true',
+    });
+    res.json(pagos);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al consultar los pagos recibidos' });
+  }
+});
 
 router.get('/cartera/clientes', requierePermiso('puedeVerCarteraGeneral'), async (_req, res) => {
   try {
