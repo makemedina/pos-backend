@@ -16,6 +16,37 @@ export async function descargarFotoComprobantePago(key: string) {
   return descargarImagenR2(key);
 }
 
+/**
+ * Pagos por transferencia (vigentes, sin foto) a los que se les puede
+ * pegar un comprobante: los de una nota, o un pago y los demas de su
+ * mismo grupo (un pago repartido entre varias notas comparte la foto).
+ * Nunca se reemplaza una foto que ya estaba.
+ */
+export async function pagosSinComprobante(destino: { ventaId: string } | { pagoId: string }) {
+  const base = { metodoPago: 'transferencia', cancelado: false, fotoComprobanteKey: null, venta: { cancelada: false } };
+  if ('ventaId' in destino) {
+    return prisma.pagoVenta.findMany({ where: { ...base, ventaId: destino.ventaId }, select: { id: true } });
+  }
+  const pago = await prisma.pagoVenta.findUniqueOrThrow({ where: { id: destino.pagoId } });
+  return prisma.pagoVenta.findMany({
+    where: { ...base, ...(pago.grupoPagoId ? { OR: [{ id: pago.id }, { grupoPagoId: pago.grupoPagoId }] } : { id: pago.id }) },
+    select: { id: true },
+  });
+}
+
+export async function obtenerVendedorDeVenta(ventaId: string) {
+  return prisma.venta.findUnique({ where: { id: ventaId }, select: { vendedorId: true } });
+}
+
+/** Pega la foto (ya subida) a esos pagos, solo si siguen sin foto. */
+export async function adjuntarComprobanteAPagos(pagoIds: string[], fotoComprobanteKey: string) {
+  const r = await prisma.pagoVenta.updateMany({
+    where: { id: { in: pagoIds }, fotoComprobanteKey: null },
+    data: { fotoComprobanteKey },
+  });
+  return r.count;
+}
+
 export class MontoPagoInvalidoError extends Error {}
 
 export class ComprobantePagoRequeridoError extends Error {

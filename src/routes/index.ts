@@ -99,6 +99,9 @@ import {
   cancelarGrupoPago,
   obtenerComprobantePagoPorGrupo,
   obtenerPagoVentaPorId,
+  pagosSinComprobante,
+  obtenerVendedorDeVenta,
+  adjuntarComprobanteAPagos,
   subirFotoComprobantePago,
   descargarFotoComprobantePago,
   MontoPagoInvalidoError,
@@ -2884,6 +2887,60 @@ router.post('/ventas/:id/pagos', requierePermiso('puedeRegistrarPagos'), subidaC
     res.status(500).json({ error: 'Error al registrar el pago de la venta' });
   }
 });
+
+// Foto del comprobante de una transferencia cobrada AL HACER LA VENTA: el
+// cobro se guarda como siempre (JSON, funciona sin conexion) y despues se
+// sube la foto aparte. Solo la puede subir quien hizo la venta o quien
+// puede registrar pagos, y solo a pagos que todavia no tienen foto.
+router.post('/ventas/:id/comprobante-transferencia', subidaComprobante.single('foto'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Falta la foto del comprobante.', code: 'FOTO_REQUERIDA' });
+    const venta = await obtenerVendedorDeVenta(req.params.id);
+    if (!venta) return res.status(404).json({ error: 'No se encontró la nota.' });
+    const usuario = req.usuario!;
+    const puede = usuario.rolBase === 'administrador' || usuario.permisos?.puedeRegistrarPagos || venta.vendedorId === usuario.id;
+    if (!puede) return res.status(403).json({ error: 'No tienes permiso para hacer esto' });
+
+    const pagos = await pagosSinComprobante({ ventaId: req.params.id });
+    if (pagos.length === 0) {
+      return res.status(409).json({ error: 'Esta nota no tiene pagos por transferencia sin foto.', code: 'SIN_PAGOS_SIN_FOTO' });
+    }
+    const key = await subirFotoComprobantePago(req.file.buffer, req.file.mimetype);
+    const actualizados = await adjuntarComprobanteAPagos(pagos.map((p) => p.id), key);
+    res.json({ actualizados });
+  } catch (err) {
+    responderErrorFotoPago(res, err);
+  }
+});
+
+// Agregar despues la foto a un pago por transferencia que no la tiene
+// (ventas sin conexion, o de antes de pedir la foto en el cobro).
+router.post('/ventas/pagos/:pagoId/comprobante', requierePermiso('puedeRegistrarPagos'), subidaComprobante.single('foto'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Falta la foto del comprobante.', code: 'FOTO_REQUERIDA' });
+    const pagos = await pagosSinComprobante({ pagoId: req.params.pagoId });
+    if (pagos.length === 0) {
+      return res.status(409).json({ error: 'Este pago ya tiene foto o no es una transferencia vigente.', code: 'SIN_PAGOS_SIN_FOTO' });
+    }
+    const key = await subirFotoComprobantePago(req.file.buffer, req.file.mimetype);
+    const actualizados = await adjuntarComprobanteAPagos(pagos.map((p) => p.id), key);
+    res.json({ actualizados });
+  } catch (err) {
+    responderErrorFotoPago(res, err);
+  }
+});
+
+function responderErrorFotoPago(res: any, err: unknown) {
+  if (err instanceof BackupNoConfiguradoError) {
+    return res.status(500).json({
+      error: 'El almacenamiento de fotos de comprobante no esta configurado. Avisa al administrador del sistema.',
+      code: 'ALMACENAMIENTO_NO_CONFIGURADO',
+    });
+  }
+  if ((err as any)?.code === 'P2025') return res.status(404).json({ error: 'No se encontró el pago.' });
+  console.error(err);
+  return res.status(500).json({ error: 'Error al guardar la foto del comprobante' });
+}
 
 router.get('/ventas/pagos/:pagoId/comprobante', requierePermiso('puedeVerCarteraGeneral'), async (req, res) => {
   try {
