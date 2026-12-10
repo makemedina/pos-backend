@@ -220,7 +220,8 @@ export async function listarChats() {
   return chats.map((c) => ({
     id: c.id,
     telefono: c.telefono,
-    nombre: c.nombre,
+    nombre: c.nombreContacto ?? c.nombre,
+    nombrePerfil: c.nombre,
     cliente: clientes.get(normalizarTelefono(c.telefono) ?? '') ?? null,
     ultimoMensajeEn: c.ultimoMensajeEn,
     ultimoTexto: c.ultimoTexto,
@@ -264,7 +265,8 @@ export async function abrirChat(chatId: string) {
     chat: {
       id: chat.id,
       telefono: chat.telefono,
-      nombre: chat.nombre,
+      nombre: chat.nombreContacto ?? chat.nombre,
+      nombrePerfil: chat.nombre,
       cliente,
       anuncio: chat.anuncio,
       ventanaHasta: ventanaAbiertaHasta(chat.ultimoEntranteEn),
@@ -519,4 +521,148 @@ export async function reenviarMensaje(
   }
   if (!mensaje.texto) throw new Error('Ese mensaje no se puede reenviar.');
   return enviarTexto(destinoChatId, mensaje.texto, usuario);
+}
+
+// ---------- contactos y conversaciones nuevas ----------
+
+export class TelefonoInvalidoError extends Error {}
+
+/**
+ * Telefono como lo manda Meta en los webhooks (wa_id), para no duplicar el
+ * chat cuando el contacto conteste. En Mexico llega como 521 + 10 digitos.
+ */
+export function waIdDesdeTelefono(entrada: string): string {
+  const d = entrada.replace(/\D/g, '');
+  if (d.length === 10) return `521${d}`;
+  if (d.length === 12 && d.startsWith('52')) return `521${d.slice(2)}`;
+  if (d.length === 13 && d.startsWith('521')) return d;
+  if (d.length >= 11 && d.length <= 15 && !d.startsWith('52')) return d; // otro pais, con su lada
+  throw new TelefonoInvalidoError('Escribe el teléfono a 10 dígitos (o con lada de país si es de otro país).');
+}
+
+/** Agrega (o renombra) un contacto: queda como chat aunque todavia no haya mensajes. */
+export async function agregarContacto(telefono: string, nombre: string) {
+  const waId = waIdDesdeTelefono(telefono);
+  const limpio = nombre.trim().slice(0, 120) || null;
+  const chat = await prisma.chatWhatsapp.upsert({
+    where: { telefono: waId },
+    create: { telefono: waId, nombreContacto: limpio },
+    update: limpio ? { nombreContacto: limpio } : {},
+  });
+  return { id: chat.id };
+}
+
+export async function renombrarChat(chatId: string, nombre: string) {
+  const chat = await prisma.chatWhatsapp.findUnique({ where: { id: chatId }, select: { id: true } });
+  if (!chat) return null;
+  return prisma.chatWhatsapp.update({ where: { id: chatId }, data: { nombreContacto: nombre.trim().slice(0, 120) || null } });
+}
+
+// ---------- plantillas (para escribir primero o despues de 24 h) ----------
+
+function variablesDe(texto: string): number {
+  const numeros = [...texto.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
+  return numeros.length ? Math.max(...numeros) : 0;
+}
+
+/** Plantillas de la cuenta, con su estado de revision en Meta. */
+export async function listarPlantillas() {
+  const conexion = await conexionParaChats();
+  if (!conexion) throw new Error('No hay un número de WhatsApp conectado.');
+  const datos = await graph(
+    'GET',
+    `${conexion.wabaId}/message_templates?fields=name,language,status,category,components,rejected_reason&limit=200`,
+    conexion.token,
+  );
+  return (datos?.data ?? []).map((t: any) => {
+    const componentes: any[] = t.components ?? [];
+    const cuerpo = componentes.find((c) => c.type === 'BODY')?.text ?? '';
+    const encabezado = componentes.find((c) => c.type === 'HEADER');
+    const botones: any[] = componentes.find((c) => c.type === 'BUTTONS')?.buttons ?? [];
+    // Solo manejamos plantillas cuyo unico dato variable esta en el cuerpo.
+    const soportada =
+      (!encabezado || (encabezado.format === 'TEXT' && variablesDe(encabezado.text ?? '') === 0)) &&
+      !botones.some((b) => b.type === 'URL' && /\{\{/.test(b.url ?? '')) &&
+      !botones.some((b) => b.type === 'COPY_CODE' || b.type === 'OTP' || b.type === 'FLOW');
+    return {
+      nombre: String(t.name),
+      idioma: String(t.language),
+      estado: String(t.status),
+      categoria: String(t.category),
+      encabezado: encabezado?.format === 'TEXT' ? encabezado.text ?? null : null,
+      cuerpo,
+      pie: componentes.find((c) => c.type === 'FOOTER')?.text ?? null,
+      botones: botones.map((b) => String(b.text ?? '')),
+      variables: variablesDe(cuerpo),
+      soportada,
+      motivoRechazo: t.rejected_reason && t.rejected_reason !== 'NONE' ? String(t.rejected_reason) : null,
+    };
+  });
+}
+
+/** Manda a revision de Meta una plantilla de solo texto en espanol (Mexico). */
+export async function crearPlantilla(datos: { nombre: string; categoria: string; cuerpo: string; ejemplos: string[] }) {
+  const conexion = await conexionParaChats();
+  if (!conexion) throw new Error('No hay un número de WhatsApp conectado.');
+  const nombre = datos.nombre
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 512);
+  if (!nombre) throw new TelefonoInvalidoError('Ponle un nombre a la plantilla.');
+  const categoria = datos.categoria === 'UTILITY' ? 'UTILITY' : 'MARKETING';
+  const n = variablesDe(datos.cuerpo);
+  if (n && datos.ejemplos.slice(0, n).some((e) => !e?.trim())) {
+    throw new TelefonoInvalidoError('Escribe un ejemplo para cada dato variable ({{1}}, {{2}}...). Meta los pide para revisarla.');
+  }
+  const cuerpo: Record<string, unknown> = { type: 'BODY', text: datos.cuerpo.trim() };
+  if (n) cuerpo.example = { body_text: [datos.ejemplos.slice(0, n).map((e) => e.trim())] };
+  const respuesta = await graph('POST', `${conexion.wabaId}/message_templates`, conexion.token, {
+    name: nombre,
+    language: 'es_MX',
+    category: categoria,
+    components: [cuerpo],
+  });
+  return { id: respuesta?.id, estado: respuesta?.status ?? 'PENDING', nombre };
+}
+
+/** Manda una plantilla aprobada: sirve aunque hayan pasado 24 h o nunca haya escrito. */
+export async function enviarPlantilla(
+  chatId: string,
+  plantilla: { nombre: string; idioma: string; parametros: string[] },
+  usuario: { id: string; nombre: string },
+) {
+  const chat = await prisma.chatWhatsapp.findUnique({ where: { id: chatId } });
+  if (!chat) return null;
+  const conexion = await conexionParaChats();
+  if (!conexion) throw new Error('No hay un número de WhatsApp conectado.');
+  const lista = await listarPlantillas();
+  const elegida = lista.find((t: any) => t.nombre === plantilla.nombre && t.idioma === plantilla.idioma);
+  if (!elegida) throw new TelefonoInvalidoError('Esa plantilla ya no existe.');
+  if (elegida.estado !== 'APPROVED') throw new TelefonoInvalidoError('Esa plantilla todavía no está aprobada por Meta.');
+  if (!elegida.soportada) throw new TelefonoInvalidoError('Esa plantilla lleva imagen o botones con datos; todavía no se puede mandar desde el POS.');
+  const parametros = plantilla.parametros.slice(0, elegida.variables).map((p) => p.trim());
+  if (parametros.length < elegida.variables || parametros.some((p) => !p)) {
+    throw new TelefonoInvalidoError('Llena todos los datos de la plantilla.');
+  }
+  const texto = [elegida.encabezado, elegida.cuerpo.replace(/\{\{(\d+)\}\}/g, (_: string, i: string) => parametros[Number(i) - 1] ?? ''), elegida.pie]
+    .filter(Boolean)
+    .join('\n\n');
+  return mandarYGuardar(
+    chatId,
+    conexion,
+    chat.telefono,
+    {
+      type: 'template',
+      template: {
+        name: elegida.nombre,
+        language: { code: elegida.idioma },
+        ...(parametros.length ? { components: [{ type: 'body', parameters: parametros.map((t) => ({ type: 'text', text: t })) }] } : {}),
+      },
+    },
+    { tipo: 'template', texto, contextoWaId: null },
+    usuario,
+  );
 }

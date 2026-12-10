@@ -286,7 +286,7 @@ export async function conexionParaEventos() {
 
 // ---------- para los chats del numero de la API ----------
 
-let cacheChats: { phoneNumberId: string; token: string } | null = null;
+let cacheChats: { phoneNumberId: string; wabaId: string; token: string } | null = null;
 
 /** Numero y token para mandar mensajes; null si no hay numero conectado. */
 export async function conexionParaChats() {
@@ -294,7 +294,7 @@ export async function conexionParaChats() {
   if (!APP_SECRET) return null;
   const conexion = await prisma.conexionWhatsapp.findUnique({ where: { id: 'principal' } });
   if (!conexion) return null;
-  cacheChats = { phoneNumberId: conexion.phoneNumberId, token: descifrar(conexion.tokenCifrado) };
+  cacheChats = { phoneNumberId: conexion.phoneNumberId, wabaId: conexion.wabaId, token: descifrar(conexion.tokenCifrado) };
   return cacheChats;
 }
 

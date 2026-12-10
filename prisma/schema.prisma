@@ -808,6 +808,8 @@ model ChatWhatsapp {
   telefono         String    @unique
   // Nombre de perfil de WhatsApp del cliente.
   nombre           String?
+  // Nombre con que lo guardamos nosotros (contacto agregado a mano).
+  nombreContacto   String?
   ultimoMensajeEn  DateTime  @default(now())
   // Ultimo mensaje del cliente: se le puede escribir libre hasta 24 h despues.
   ultimoEntranteEn DateTime?

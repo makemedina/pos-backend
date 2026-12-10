@@ -158,7 +158,7 @@ import {
 import { obtenerConfiguracion, actualizarConfiguracion, SaldoBancoInsuficienteError } from '../services/configuracion.service';
 import { crearBackup, listarBackups, descargarBackup, eliminarBackup, restaurarBackup, BackupNoConfiguradoError } from '../services/backup.service';
 import { obtenerEstadoWhatsapp, conectarWhatsapp, conectarConToken, completarConexion, WhatsappNoConfiguradoError, estadoNumero, registrarNumero } from '../services/whatsappConexion.service';
-import { listarChats, totalNoLeidos, abrirChat, enviarTexto, enviarArchivo, reaccionar, marcarMensaje, reenviarMensaje, descargarMedia, FueraDeVentanaError, ArchivoNoPermitidoError } from '../services/whatsappChats.service';
+import { listarChats, totalNoLeidos, abrirChat, enviarTexto, enviarArchivo, reaccionar, marcarMensaje, reenviarMensaje, descargarMedia, agregarContacto, renombrarChat, listarPlantillas, crearPlantilla, enviarPlantilla, FueraDeVentanaError, ArchivoNoPermitidoError, TelefonoInvalidoError } from '../services/whatsappChats.service';
 
 export const router = Router();
 
@@ -387,6 +387,77 @@ router.get('/whatsapp/chats', async (_req, res) => {
   } catch (err) {
     console.error('[whatsapp] chats', err);
     res.status(500).json({ error: 'No se pudieron cargar los chats.' });
+  }
+});
+
+router.post('/whatsapp/contactos', async (req, res) => {
+  const telefono = typeof req.body?.telefono === 'string' ? req.body.telefono : '';
+  const nombre = typeof req.body?.nombre === 'string' ? req.body.nombre : '';
+  try {
+    res.json(await agregarContacto(telefono, nombre));
+  } catch (err) {
+    if (err instanceof TelefonoInvalidoError) return res.status(400).json({ error: err.message });
+    console.error('[whatsapp] agregar contacto', err);
+    res.status(500).json({ error: 'No se pudo guardar el contacto.' });
+  }
+});
+
+router.patch('/whatsapp/chats/:id', async (req, res) => {
+  const nombre = typeof req.body?.nombre === 'string' ? req.body.nombre : '';
+  try {
+    const chat = await renombrarChat(req.params.id, nombre);
+    if (!chat) return res.status(404).json({ error: 'No existe ese chat.' });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[whatsapp] renombrar', err);
+    res.status(500).json({ error: 'No se pudo guardar el nombre.' });
+  }
+});
+
+router.get('/whatsapp/plantillas', async (_req, res) => {
+  try {
+    res.json(await listarPlantillas());
+  } catch (err) {
+    console.error('[whatsapp] plantillas', (err as Error).message);
+    res.status(502).json({ error: (err as Error).message || 'No se pudieron cargar las plantillas.' });
+  }
+});
+
+router.post('/whatsapp/plantillas', requiereAdmin, async (req, res) => {
+  const { nombre, categoria, cuerpo, ejemplos } = req.body ?? {};
+  if (typeof cuerpo !== 'string' || !cuerpo.trim()) return res.status(400).json({ error: 'Escribe el texto de la plantilla.' });
+  if (cuerpo.length > 1024) return res.status(400).json({ error: 'El texto es demasiado largo (máximo 1024).' });
+  try {
+    res.json(
+      await crearPlantilla({
+        nombre: String(nombre ?? ''),
+        categoria: String(categoria ?? ''),
+        cuerpo,
+        ejemplos: Array.isArray(ejemplos) ? ejemplos.map(String) : [],
+      }),
+    );
+  } catch (err) {
+    if (err instanceof TelefonoInvalidoError) return res.status(400).json({ error: err.message });
+    console.error('[whatsapp] crear plantilla', (err as Error).message);
+    res.status(502).json({ error: (err as Error).message || 'Meta no aceptó la plantilla.' });
+  }
+});
+
+router.post('/whatsapp/chats/:id/plantilla', async (req, res) => {
+  const { nombre, idioma, parametros } = req.body ?? {};
+  if (typeof nombre !== 'string' || typeof idioma !== 'string') return res.status(400).json({ error: 'Elige una plantilla.' });
+  try {
+    const mensaje = await enviarPlantilla(
+      req.params.id,
+      { nombre, idioma, parametros: Array.isArray(parametros) ? parametros.map(String) : [] },
+      { id: req.usuario!.id, nombre: req.usuario!.nombre },
+    );
+    if (!mensaje) return res.status(404).json({ error: 'No existe ese chat.' });
+    res.json(mensaje);
+  } catch (err) {
+    if (err instanceof TelefonoInvalidoError) return res.status(400).json({ error: err.message });
+    console.error('[whatsapp] enviar plantilla', (err as Error).message);
+    res.status(502).json({ error: (err as Error).message || 'WhatsApp no aceptó la plantilla.' });
   }
 });
 
