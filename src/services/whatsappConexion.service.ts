@@ -139,7 +139,9 @@ async function cuentaDelToken(token: string, wabaId?: string, phoneNumberId?: st
       // Solo nombres de permisos e ids de cuentas (nada secreto), para diagnosticar.
       console.error('[whatsapp] token sin cuenta de WhatsApp; permisos:', JSON.stringify(alcances), datos?.data?.is_valid);
       throw new Error(
-        'Meta no autorizó ninguna cuenta de WhatsApp. Asegúrate de terminar todo en la ventana de Meta (hasta escanear el código con el celular) antes de que se cierre.',
+        phoneNumberId
+          ? 'Este token no dice a qué cuenta de WhatsApp tiene acceso (pasa con los tokens de usuario del sistema). Escribe también el ID de la cuenta de WhatsApp Business.'
+          : 'Meta no autorizó ninguna cuenta de WhatsApp. Asegúrate de terminar todo en la ventana de Meta (hasta escanear el código con el celular) antes de que se cierre.',
       );
     }
   }
