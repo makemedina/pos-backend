@@ -158,7 +158,7 @@ import {
 import { obtenerConfiguracion, actualizarConfiguracion, SaldoBancoInsuficienteError } from '../services/configuracion.service';
 import { crearBackup, listarBackups, descargarBackup, eliminarBackup, restaurarBackup, BackupNoConfiguradoError } from '../services/backup.service';
 import { obtenerEstadoWhatsapp, conectarWhatsapp, conectarConToken, completarConexion, WhatsappNoConfiguradoError, estadoNumero, registrarNumero } from '../services/whatsappConexion.service';
-import { listarChats, totalNoLeidos, abrirChat, enviarTexto, enviarArchivo, reaccionar, descargarMedia, FueraDeVentanaError, ArchivoNoPermitidoError } from '../services/whatsappChats.service';
+import { listarChats, totalNoLeidos, abrirChat, enviarTexto, enviarArchivo, reaccionar, marcarMensaje, reenviarMensaje, descargarMedia, FueraDeVentanaError, ArchivoNoPermitidoError } from '../services/whatsappChats.service';
 
 export const router = Router();
 
@@ -449,6 +449,39 @@ router.post('/whatsapp/chats/:id/archivo', (req, res, next) => {
     if (err instanceof ArchivoNoPermitidoError) return res.status(400).json({ error: err.message });
     console.error('[whatsapp] enviar archivo', (err as Error).message);
     res.status(502).json({ error: (err as Error).message || 'WhatsApp no aceptó el archivo.' });
+  }
+});
+
+router.patch('/whatsapp/chats/:id/mensajes/:mensajeId', async (req, res) => {
+  const cuerpo = req.body ?? {};
+  const bool = (v: unknown) => (typeof v === 'boolean' ? v : undefined);
+  try {
+    const mensaje = await marcarMensaje(
+      req.params.id,
+      req.params.mensajeId,
+      { fijado: bool(cuerpo.fijado), destacado: bool(cuerpo.destacado), eliminado: cuerpo.eliminado === true },
+      { id: req.usuario!.id, nombre: req.usuario!.nombre },
+    );
+    if (!mensaje) return res.status(404).json({ error: 'No se encontró el mensaje.' });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[whatsapp] marcar mensaje', err);
+    res.status(500).json({ error: 'No se pudo guardar el cambio.' });
+  }
+});
+
+router.post('/whatsapp/chats/:id/mensajes/:mensajeId/reenviar', async (req, res) => {
+  const destino = typeof req.body?.destinoChatId === 'string' ? req.body.destinoChatId : '';
+  if (!destino) return res.status(400).json({ error: 'Elige a qué chat reenviarlo.' });
+  try {
+    const mensaje = await reenviarMensaje(req.params.id, req.params.mensajeId, destino, { id: req.usuario!.id, nombre: req.usuario!.nombre });
+    if (!mensaje) return res.status(404).json({ error: 'No se encontró el mensaje o el chat.' });
+    res.json({ ok: true });
+  } catch (err) {
+    if (err instanceof FueraDeVentanaError) return res.status(409).json({ error: err.message, code: 'FUERA_DE_VENTANA' });
+    if (err instanceof ArchivoNoPermitidoError) return res.status(400).json({ error: err.message });
+    console.error('[whatsapp] reenviar', (err as Error).message);
+    res.status(502).json({ error: (err as Error).message || 'WhatsApp no aceptó el reenvío.' });
   }
 });
 

@@ -844,6 +844,12 @@ model MensajeChatWhatsapp {
   // Reaccion (emoji) que le puso el cliente y la que le pusimos nosotros.
   reaccionCliente String?
   reaccionNegocio String?
+  // Solo en el POS (WhatsApp no deja hacerlo del lado del cliente por la API):
+  // mensaje fijado arriba del chat, destacado con estrella, o borrado de la vista.
+  fijadoEn      DateTime?
+  destacado     Boolean      @default(false)
+  eliminadoEn   DateTime?
+  eliminadoPor  String?
   enviadoEn     DateTime     @default(now())
 
   @@index([chatId, enviadoEn])

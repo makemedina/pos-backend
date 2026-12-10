@@ -240,7 +240,7 @@ export async function abrirChat(chatId: string) {
   const chat = await prisma.chatWhatsapp.findUnique({ where: { id: chatId } });
   if (!chat) return null;
   const mensajes = await prisma.mensajeChatWhatsapp.findMany({
-    where: { chatId },
+    where: { chatId, eliminadoEn: null },
     orderBy: { enviadoEn: 'desc' },
     take: 300,
   });
@@ -284,6 +284,8 @@ export async function abrirChat(chatId: string) {
       contextoWaId: m.contextoWaId,
       reaccionCliente: m.reaccionCliente,
       reaccionNegocio: m.reaccionNegocio,
+      fijadoEn: m.fijadoEn,
+      destacado: m.destacado,
       enviadoEn: m.enviadoEn,
     })),
   };
@@ -468,3 +470,53 @@ export async function descargarMedia(mediaId: string) {
   };
 }
 
+
+/**
+ * Fijar, destacar o eliminar un mensaje. Es solo del lado del POS: la API
+ * de WhatsApp no deja borrar ni fijar en el celular del cliente.
+ */
+export async function marcarMensaje(
+  chatId: string,
+  mensajeId: string,
+  cambios: { fijado?: boolean; destacado?: boolean; eliminado?: boolean },
+  usuario: { id: string; nombre: string },
+) {
+  const mensaje = await prisma.mensajeChatWhatsapp.findFirst({ where: { id: mensajeId, chatId, eliminadoEn: null } });
+  if (!mensaje) return null;
+  return prisma.mensajeChatWhatsapp.update({
+    where: { id: mensaje.id },
+    data: {
+      ...(cambios.fijado !== undefined ? { fijadoEn: cambios.fijado ? new Date() : null } : {}),
+      ...(cambios.destacado !== undefined ? { destacado: cambios.destacado } : {}),
+      ...(cambios.eliminado ? { eliminadoEn: new Date(), eliminadoPor: usuario.nombre, fijadoEn: null } : {}),
+    },
+  });
+}
+
+/**
+ * Reenvia un mensaje a otro chat. El texto se manda tal cual; fotos, audios
+ * y documentos se bajan de Meta y se vuelven a subir (los del cliente no se
+ * pueden reenviar por su id).
+ */
+export async function reenviarMensaje(
+  chatId: string,
+  mensajeId: string,
+  destinoChatId: string,
+  usuario: { id: string; nombre: string },
+) {
+  const mensaje = await prisma.mensajeChatWhatsapp.findFirst({ where: { id: mensajeId, chatId, eliminadoEn: null } });
+  if (!mensaje) return null;
+  if (mensaje.mediaId) {
+    const archivo = await descargarMedia(mensaje.mediaId);
+    if (!archivo) throw new Error('El archivo ya no está disponible en WhatsApp (Meta lo guarda 30 días).');
+    const extension = archivo.mime.split('/')[1]?.split(';')[0] ?? 'bin';
+    return enviarArchivo(
+      destinoChatId,
+      { datos: archivo.datos, mime: archivo.mime, nombre: mensaje.nombreArchivo ?? `${mensaje.tipo}.${extension}` },
+      usuario,
+      { texto: mensaje.texto, notaDeVoz: mensaje.tipo === 'audio' },
+    );
+  }
+  if (!mensaje.texto) throw new Error('Ese mensaje no se puede reenviar.');
+  return enviarTexto(destinoChatId, mensaje.texto, usuario);
+}
