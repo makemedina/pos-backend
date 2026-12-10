@@ -62,7 +62,13 @@ export async function graph(metodo: 'GET' | 'POST', ruta: string, token: string,
   });
   const datos: any = await respuesta.json().catch(() => ({}));
   if (!respuesta.ok) {
-    throw new Error(`${ruta}: ${datos?.error?.message ?? respuesta.status}`);
+    const e = datos?.error;
+    // Meta suele explicar el motivo real en error_user_msg / error_data, no en message.
+    const detalle = [e?.message, e?.error_user_title, e?.error_user_msg, e?.error_data?.details]
+      .filter((x, i, a) => x && a.indexOf(x) === i)
+      .join(' — ');
+    const codigo = e?.code ? ` (#${e.code}${e.error_subcode ? `/${e.error_subcode}` : ''})` : '';
+    throw new Error(`${ruta.split('?')[0]}: ${detalle || respuesta.status}${codigo}`);
   }
   return datos;
 }
@@ -187,6 +193,14 @@ export async function conectarConToken(token: string, wabaIdDado?: string, phone
 
 async function guardarConexion(token: string, wabaIdDado?: string, phoneNumberIdDado?: string, coexistencia = true) {
   const { wabaId, phoneNumberId } = await cuentaDelToken(token, wabaIdDado, phoneNumberIdDado);
+  // Antes de suscribir: que la cuenta exista para este token y tenga ese numero.
+  const numeros = await graph('GET', `${wabaId}/phone_numbers?fields=id,display_phone_number`, token);
+  const ids: string[] = (numeros?.data ?? []).map((n: any) => String(n.id));
+  if (!ids.includes(phoneNumberId)) {
+    throw new Error(
+      `La cuenta ${wabaId} no tiene el numero ${phoneNumberId}. Numeros de esa cuenta: ${(numeros?.data ?? []).map((n: any) => `${n.display_phone_number} (${n.id})`).join(', ') || 'ninguno'}.`,
+    );
+  }
   await graph('POST', `${wabaId}/subscribed_apps`, token);
 
   await prisma.conexionWhatsapp.upsert({
