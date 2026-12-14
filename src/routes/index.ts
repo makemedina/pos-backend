@@ -89,6 +89,7 @@ import { corregirRenglonCompra, corregirRenglonVenta, AutorizacionCorreccionInva
 import { ipBloqueada, registrarFalloIp } from '../services/loginLimiter';
 import {
   resumenCarteraClientes,
+  resumenCarteraVencida,
   notasAntiguas,
   notasClienteCredito,
   registrarPagoVenta,
@@ -2699,6 +2700,15 @@ router.get('/cartera/clientes', requierePermiso('puedeVerCarteraGeneral'), async
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al consultar cartera de clientes' });
+  }
+});
+
+router.get('/cartera/vencida', requierePermiso('puedeVerCarteraGeneral'), async (_req, res) => {
+  try {
+    res.json(await resumenCarteraVencida());
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al consultar la cartera vencida' });
   }
 });
 

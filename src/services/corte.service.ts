@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
 import { movimientosInventario } from './inventario.service';
+import { totalCarteraVencida } from './cartera.service';
 
 type ClientePrisma = typeof prisma | Prisma.TransactionClient;
 
@@ -629,6 +630,9 @@ export async function corteDelDia(
       })),
     },
     cartera: carteraPendiente,
+    // Parte de "cartera" que ya es vencida (+1 año o saldo heredado). Sigue
+    // sumando en la balanza; solo se muestra aparte.
+    carteraVencida: await totalCarteraVencida(),
     cuentasPorPagar,
     facturasPendientesPorProveedor,
     saldoBancoSistema: configuracion ? Number(configuracion.saldoBancoActual) : 0,

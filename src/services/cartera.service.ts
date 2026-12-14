@@ -82,22 +82,50 @@ function esMismoDia(fecha: Date, referencia: Date) {
 const NOTA_RELEVANTE_PARA_CARTERA = { OR: [{ esCredito: true }, { saldoPendiente: { lt: 0 } }] };
 
 /**
- * Nivel 1 de Cartera: un renglon por cada cliente que alguna vez tuvo una
- * venta a credito (o quedo con saldo a favor de una venta de contado),
- * con su saldo total. El total general de cartera se calcula en el
- * frontend sumando estos saldoTotal.
+ * Cartera vencida: notas a credito con saldo que ya se dan por dificiles
+ * de cobrar. Se siguen cobrando (desde "Cartera vencida") y siguen
+ * contando en el saldo del cliente y en la balanza del corte, pero salen
+ * de Cartera y de Notas antiguas. Una nota es vencida si:
+ *  - tiene mas de DIAS_CARTERA_VENCIDA dias, o
+ *  - no tiene productos: es la carga del saldo heredado de antes del
+ *    sistema (ver cargarSaldosIniciales), que por decision del negocio
+ *    se toma como vencida aunque su fecha sea reciente.
+ * El saldoInicial viejo del cliente (mecanismo anterior) tambien cuenta
+ * como vencido.
  */
-export async function resumenCarteraClientes() {
+export const DIAS_CARTERA_VENCIDA = 365;
+
+function fechaCorteVencida() {
+  return new Date(Date.now() - DIAS_CARTERA_VENCIDA * 24 * 60 * 60 * 1000);
+}
+
+export function whereNotaVencida(): Prisma.VentaWhereInput {
+  return {
+    cancelada: false,
+    esCredito: true,
+    saldoPendiente: { gt: 0 },
+    OR: [{ fecha: { lt: fechaCorteVencida() } }, { items: { none: {} } }],
+  };
+}
+
+export function esNotaVencida(n: { esCredito: boolean; saldoPendiente: unknown; fecha: Date; cantidadItems: number }) {
+  return n.esCredito && Number(n.saldoPendiente) > 0 && (n.fecha < fechaCorteVencida() || n.cantidadItems === 0);
+}
+
+/** Total de cartera vencida (notas vencidas + saldoInicial viejo). */
+export async function totalCarteraVencida() {
+  const [notas, iniciales] = await Promise.all([
+    prisma.venta.aggregate({ where: whereNotaVencida(), _sum: { saldoPendiente: true } }),
+    prisma.cliente.aggregate({ where: { saldoInicial: { gt: 0 } }, _sum: { saldoInicial: true } }),
+  ]);
+  return redondearCentavos(Number(notas._sum.saldoPendiente ?? 0) + Number(iniciales._sum.saldoInicial ?? 0));
+}
+
+/** Nivel 1 de Cartera vencida: un renglon por cliente con notas vencidas. */
+export async function resumenCarteraVencida() {
   const clientes = await prisma.cliente.findMany({
-    where: {
-      OR: [
-        { ventas: { some: { cancelada: false, ...NOTA_RELEVANTE_PARA_CARTERA } } },
-        { saldoInicial: { gt: 0 } },
-      ],
-    },
-    include: {
-      ventas: { where: { cancelada: false, ...NOTA_RELEVANTE_PARA_CARTERA }, select: { saldoPendiente: true } },
-    },
+    where: { OR: [{ ventas: { some: whereNotaVencida() } }, { saldoInicial: { gt: 0 } }] },
+    include: { ventas: { where: whereNotaVencida(), select: { saldoPendiente: true } } },
     orderBy: { nombre: 'asc' },
   });
 
@@ -107,7 +135,36 @@ export async function resumenCarteraClientes() {
       nombre: c.nombre,
       telefono: c.telefono,
       saldoInicial: Number(c.saldoInicial),
-      saldoTotal: c.ventas.reduce((acc, v) => acc + Number(v.saldoPendiente), 0) + Number(c.saldoInicial),
+      saldoTotal: redondearCentavos(c.ventas.reduce((acc, v) => acc + Number(v.saldoPendiente), 0) + Number(c.saldoInicial)),
+      notasConSaldo: c.ventas.length,
+    }))
+    .sort((a, b) => b.saldoTotal - a.saldoTotal);
+}
+
+/**
+ * Nivel 1 de Cartera: un renglon por cada cliente que alguna vez tuvo una
+ * venta a credito (o quedo con saldo a favor de una venta de contado),
+ * con su saldo total. El total general de cartera se calcula en el
+ * frontend sumando estos saldoTotal.
+ */
+export async function resumenCarteraClientes() {
+  // Sin la cartera vencida (ni el saldoInicial viejo): esa se ve aparte.
+  const notaVigente: Prisma.VentaWhereInput = { cancelada: false, ...NOTA_RELEVANTE_PARA_CARTERA, NOT: whereNotaVencida() };
+  const clientes = await prisma.cliente.findMany({
+    where: { ventas: { some: notaVigente } },
+    include: {
+      ventas: { where: notaVigente, select: { saldoPendiente: true } },
+    },
+    orderBy: { nombre: 'asc' },
+  });
+
+  return clientes
+    .map((c) => ({
+      id: c.id,
+      nombre: c.nombre,
+      telefono: c.telefono,
+      saldoInicial: 0,
+      saldoTotal: redondearCentavos(c.ventas.reduce((acc, v) => acc + Number(v.saldoPendiente), 0)),
       notasConSaldo: c.ventas.filter((v) => Number(v.saldoPendiente) > 0).length,
     }))
     .sort((a, b) => b.saldoTotal - a.saldoTotal);
@@ -123,7 +180,8 @@ const DIAS_ANTIGUEDAD_NOTA = 7;
  */
 export async function notasAntiguas() {
   const ventas = await prisma.venta.findMany({
-    where: { cancelada: false, esCredito: true, saldoPendiente: { gt: 0 } },
+    // Las vencidas (+1 año o saldo heredado) ya estan en Cartera vencida.
+    where: { cancelada: false, esCredito: true, saldoPendiente: { gt: 0 }, NOT: whereNotaVencida() },
     include: { cliente: { select: { id: true, nombre: true, telefono: true } } },
     orderBy: { fecha: 'asc' },
   });
@@ -161,6 +219,7 @@ export async function notasClienteCredito(clienteId: string, incluirPagadas: boo
       // como "con saldo pendiente de mostrar", no solo lo que debe.
       ...(incluirPagadas ? {} : { saldoPendiente: { not: 0 } }),
     },
+    include: { _count: { select: { items: true } } },
     orderBy: { fecha: 'desc' },
   });
 
@@ -171,6 +230,8 @@ export async function notasClienteCredito(clienteId: string, incluirPagadas: boo
     total: Number(n.total),
     saldoPendiente: Number(n.saldoPendiente),
     estadoPago: n.estadoPago,
+    // Cartera vencida (ver whereNotaVencida): el frontend la separa.
+    vencida: esNotaVencida({ esCredito: n.esCredito, saldoPendiente: n.saldoPendiente, fecha: n.fecha, cantidadItems: n._count.items }),
   }));
 }
 
