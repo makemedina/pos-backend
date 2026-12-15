@@ -90,6 +90,7 @@ import { ipBloqueada, registrarFalloIp } from '../services/loginLimiter';
 import {
   resumenCarteraClientes,
   resumenCarteraVencida,
+  cambiarNotaVencida,
   notasAntiguas,
   notasClienteCredito,
   registrarPagoVenta,
@@ -2709,6 +2710,20 @@ router.get('/cartera/vencida', requierePermiso('puedeVerCarteraGeneral'), async 
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al consultar la cartera vencida' });
+  }
+});
+
+// Sacar una nota de cartera vencida a mano ({ vencida: false }) o
+// regresarla ({ vencida: true }).
+router.patch('/cartera/notas/:ventaId/vencida', requierePermiso('puedeVerCarteraGeneral'), async (req, res) => {
+  try {
+    if (typeof req.body?.vencida !== 'boolean') return res.status(400).json({ error: 'Falta indicar si la nota va o no en vencida' });
+    res.json(await cambiarNotaVencida(req.params.ventaId, req.body.vencida));
+  } catch (err: any) {
+    if (err?.message === 'NOTA_NO_ENCONTRADA') return res.status(404).json({ error: 'No se encontró la nota' });
+    if (err?.message === 'NOTA_NO_VENCIDA') return res.status(400).json({ error: 'Esta nota no tiene más de 1 año ni es saldo heredado' });
+    console.error(err);
+    res.status(500).json({ error: 'No se pudo cambiar la nota' });
   }
 });
 

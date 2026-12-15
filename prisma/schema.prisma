@@ -395,6 +395,9 @@ model Venta {
   // corrieron dos sincronizaciones a la vez), se regresa la que ya existe
   // en vez de duplicarla.
   idLocal         String?   @unique
+  // Sacada a mano de "Cartera vencida": se queda en la cartera normal
+  // aunque tenga mas de 1 año o sea un saldo heredado. Se puede regresar.
+  fueraDeVencida  Boolean   @default(false)
 
   items      VentaItem[]
   pagos      PagoVenta[]

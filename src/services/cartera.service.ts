@@ -104,12 +104,34 @@ export function whereNotaVencida(): Prisma.VentaWhereInput {
     cancelada: false,
     esCredito: true,
     saldoPendiente: { gt: 0 },
+    fueraDeVencida: false,
     OR: [{ fecha: { lt: fechaCorteVencida() } }, { items: { none: {} } }],
   };
 }
 
-export function esNotaVencida(n: { esCredito: boolean; saldoPendiente: unknown; fecha: Date; cantidadItems: number }) {
+/** Si la nota caeria en cartera vencida por su fecha o por ser saldo heredado (sin ver si se saco a mano). */
+function calificaComoVencida(n: { esCredito: boolean; saldoPendiente: unknown; fecha: Date; cantidadItems: number }) {
   return n.esCredito && Number(n.saldoPendiente) > 0 && (n.fecha < fechaCorteVencida() || n.cantidadItems === 0);
+}
+
+export function esNotaVencida(n: { esCredito: boolean; saldoPendiente: unknown; fecha: Date; cantidadItems: number; fueraDeVencida: boolean }) {
+  return !n.fueraDeVencida && calificaComoVencida(n);
+}
+
+/**
+ * Saca una nota de cartera vencida a mano (vencida=false) o la regresa
+ * (vencida=true). Solo aplica a notas que calificarian como vencidas.
+ */
+export async function cambiarNotaVencida(ventaId: string, vencida: boolean) {
+  const nota = await prisma.venta.findUnique({
+    where: { id: ventaId },
+    include: { _count: { select: { items: true } } },
+  });
+  if (!nota || nota.cancelada) throw new Error('NOTA_NO_ENCONTRADA');
+  const datos = { esCredito: nota.esCredito, saldoPendiente: nota.saldoPendiente, fecha: nota.fecha, cantidadItems: nota._count.items };
+  if (!calificaComoVencida(datos)) throw new Error('NOTA_NO_VENCIDA');
+  await prisma.venta.update({ where: { id: ventaId }, data: { fueraDeVencida: !vencida } });
+  return { id: ventaId, vencida };
 }
 
 /** Total de cartera vencida (notas vencidas + saldoInicial viejo). */
@@ -231,7 +253,9 @@ export async function notasClienteCredito(clienteId: string, incluirPagadas: boo
     saldoPendiente: Number(n.saldoPendiente),
     estadoPago: n.estadoPago,
     // Cartera vencida (ver whereNotaVencida): el frontend la separa.
-    vencida: esNotaVencida({ esCredito: n.esCredito, saldoPendiente: n.saldoPendiente, fecha: n.fecha, cantidadItems: n._count.items }),
+    vencida: esNotaVencida({ esCredito: n.esCredito, saldoPendiente: n.saldoPendiente, fecha: n.fecha, cantidadItems: n._count.items, fueraDeVencida: n.fueraDeVencida }),
+    // Calificaria como vencida pero se saco a mano: se puede regresar.
+    sacadaDeVencida: n.fueraDeVencida && calificaComoVencida({ esCredito: n.esCredito, saldoPendiente: n.saldoPendiente, fecha: n.fecha, cantidadItems: n._count.items }),
   }));
 }
 
