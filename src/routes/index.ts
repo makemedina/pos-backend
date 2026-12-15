@@ -2036,7 +2036,7 @@ function ocultarBancoSiNoEsAdmin<T extends Record<string, any>>(req: any, dato: 
   if (req.usuario!.rolBase === 'administrador') return dato;
   const {
     saldoBancoSistema, saldoBancoContado, balanzaTotal, balanzaAyer, balanzaEsperada, diferenciaCuadre,
-    utilidadDia, gastosDia, valorInventario, ...resto
+    utilidadDia, gastosDia, valorInventario, bancoEsperado, balanzaSinConteo, ...resto
   } = dato;
   if (resto.corteExistente) {
     const { saldoBancoContado: _b, balanzaTotal: _t, utilidadDia: _u, valorInventario: _v, ...corte } = resto.corteExistente;
@@ -2054,7 +2054,7 @@ function numeroOpcional(valor: unknown): number | null {
 function ocultarUtilidadSiNoTienePermiso<T extends Record<string, any>>(req: any, dato: T): T {
   const puedeVer = req.usuario!.rolBase === 'administrador' || req.usuario!.permisos?.puedeVerUtilidad;
   if (puedeVer) return dato;
-  const { utilidadDia, gastosDia, valorInventario, balanzaTotal, balanzaAyer, balanzaEsperada, diferenciaCuadre, ...resto } = dato;
+  const { utilidadDia, gastosDia, valorInventario, balanzaTotal, balanzaAyer, balanzaEsperada, diferenciaCuadre, balanzaSinConteo, ...resto } = dato;
   return resto as T;
 }
 

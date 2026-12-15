@@ -3,6 +3,7 @@ import { prisma } from '../prisma';
 import { movimientosInventario } from './inventario.service';
 import { totalCarteraVencida } from './cartera.service';
 import { carteraTotalNegocio, gananciaDeLoVendido, cobradoDeNota } from './cuentas';
+import * as cuadre from './cuadre';
 
 type ClientePrisma = typeof prisma | Prisma.TransactionClient;
 
@@ -22,6 +23,13 @@ function normalizarFecha(fecha: Date) {
   const f = new Date(fecha);
   f.setHours(0, 0, 0, 0);
   return f;
+}
+
+/** Saldos de efectivo y banco en vivo, solo si la fecha del corte es hoy. */
+async function saldosEnVivoSiEsHoy(fechaCorte: Date): Promise<{ efectivo: number; banco: number } | null> {
+  if (normalizarFecha(fechaCorte).getTime() !== normalizarFecha(new Date()).getTime()) return null;
+  const config = await prisma.configuracion.findUnique({ where: { id: 'singleton' } });
+  return { efectivo: config ? Number(config.saldoEfectivoActual) : 0, banco: config ? Number(config.saldoBancoActual) : 0 };
 }
 
 function finDelDia(inicioDia: Date) {
@@ -484,10 +492,38 @@ export async function corteDelDia(
   // usando estos mismos numeros (cartera, valorInventario, cuentasPorPagar)
   // mas lo que vaya tecleando.
   const balanzaAyer = corteAnterior ? Number(corteAnterior.balanzaTotal) : null;
-  const balanzaEsperada = balanzaAyer !== null ? balanzaAyer + utilidadDia - gastosDia : null;
+  const balanzaEsperada = cuadre.balanzaEsperada(balanzaAyer, utilidadDia, gastosDia);
   // Para el cuadre de efectivo (distinto de la balanza): cuanto efectivo
   // quedo contado el corte anterior, punto de partida del dia de hoy.
   const efectivoAyer = corteAnterior ? Number(corteAnterior.efectivoContado) : null;
+
+  // Cuanto debia haber (ver cuadre.ts). La pantalla solo resta lo contado.
+  const saldoEfectivoSistema = configuracion ? Number(configuracion.saldoEfectivoActual) : 0;
+  const saldoBancoSistema = configuracion ? Number(configuracion.saldoBancoActual) : 0;
+  const corteParaCuadre = corteExistente
+    ? {
+        efectivoEsperado: corteExistente.efectivoEsperado === null ? null : Number(corteExistente.efectivoEsperado),
+        bancoEsperado: corteExistente.bancoEsperado === null ? null : Number(corteExistente.bancoEsperado),
+        saldoBancoContado: corteExistente.saldoBancoContado === null ? null : Number(corteExistente.saldoBancoContado),
+        completado: !!corteExistente.completadoEn,
+      }
+    : null;
+  const efectivoEsperado = cuadre.efectivoEsperado({
+    corte: corteParaCuadre,
+    esDeHoy: inicioDia.getTime() === normalizarFecha(new Date()).getTime(),
+    saldoEfectivoSistema,
+    efectivoAyer,
+    movimientos: {
+      ventas: ventasSubtotalesPorMetodo.efectivo,
+      pagosClientes: pagosClientesEfectivo,
+      compras: comprasSubtotalesPorMetodo.efectivo,
+      gastos: gastosSubtotalesPorMetodo.efectivo,
+      pagosProveedores: pagosProveedoresEfectivo,
+      depositosBanco: totalDepositosBanco,
+    },
+  });
+  const bancoEsperado = cuadre.bancoEsperado({ corte: corteParaCuadre, saldoBancoSistema });
+  const balanzaSinConteo = cuadre.balanzaSinConteo({ cartera: carteraPendiente, valorInventario, cuentasPorPagar });
 
   return {
     yaExisteCorteHoy: !!corteExistente,
@@ -623,8 +659,12 @@ export async function corteDelDia(
     carteraVencida: await totalCarteraVencida(),
     cuentasPorPagar,
     facturasPendientesPorProveedor,
-    saldoBancoSistema: configuracion ? Number(configuracion.saldoBancoActual) : 0,
-    saldoEfectivoSistema: configuracion ? Number(configuracion.saldoEfectivoActual) : 0,
+    saldoBancoSistema,
+    saldoEfectivoSistema,
+    // Cuanto debia haber (cuadre.ts): publico el de efectivo; el de banco
+    // y la balanza sin conteo los quita la ruta a quien no es admin.
+    efectivoEsperado,
+    bancoEsperado,
     canceladas: {
       ventas: ventasCanceladasHoy.map((v) => ({
         id: v.id,
@@ -667,6 +707,8 @@ export async function corteDelDia(
     valorInventario,
     balanzaAyer,
     balanzaEsperada,
+    // Cartera + inventario − por pagar: la pantalla le suma lo contado.
+    balanzaSinConteo,
     // A diferencia de los de arriba, este SI es visible para cualquiera
     // (no solo quien puede ver utilidad) -- es el punto de partida del
     // cuadre de efectivo del dia, que tambien es publico.
@@ -736,8 +778,14 @@ export async function guardarCorteCaja(
   // en efectivo y en el banco (lo que se acaba de contar), mas lo que
   // deben los clientes, mas el valor del inventario a costo, menos lo
   // que se le debe a los proveedores.
-  const balanzaTotal =
-    efectivoContado + (saldoBancoContado ?? 0) + carteraPendiente + valorInventario - cuentasPorPagar;
+  const balanzaTotal = cuadre.balanzaTotal(
+    efectivoContado,
+    saldoBancoContado,
+    cuadre.balanzaSinConteo({ cartera: carteraPendiente, valorInventario, cuentasPorPagar })
+  );
+  // Cuanto debia haber en este momento (solo si el corte es de hoy: el
+  // saldo en vivo no sirve para un dia pasado).
+  const enVivo = await saldosEnVivoSiEsHoy(hoy);
 
   try {
     return await prisma.corteCaja.create({
@@ -747,6 +795,8 @@ export async function guardarCorteCaja(
         efectivoContado,
         saldoBancoContado,
         efectivoCuadra: efectivoCuadra ?? null,
+        efectivoEsperado: enVivo?.efectivo ?? null,
+        bancoEsperado: saldoBancoContado !== null ? enVivo?.banco ?? null : null,
         ...(saldoBancoContado !== null ? { completadoEn: new Date(), completadoPorNombre: nombreRegistrador ?? null } : {}),
         utilidadDia,
         gastosDia,
@@ -876,6 +926,11 @@ export async function actualizarCorteCaja(
       saldoBancoContado,
       observacion: observacion?.trim() || null,
       ...(ajusteBalanza ? { balanzaTotal: { increment: ajusteBalanza } } : {}),
+      // Si se captura el banco que estaba pendiente, se guarda contra que
+      // saldo en vivo se comparo (igual que completarCorte).
+      ...(actual.saldoBancoContado === null && saldoBancoContado !== null
+        ? { bancoEsperado: Number((await prisma.configuracion.findUnique({ where: { id: 'singleton' } }))?.saldoBancoActual ?? 0) }
+        : {}),
       // Capturar el banco desde el historico tambien completa el corte.
       ...(saldoBancoContado !== null && !actual.completadoEn
         ? { completadoEn: new Date(), completadoPorNombre: nombreAdmin ?? null }
@@ -899,12 +954,15 @@ export async function modificarConteoCorte(
   const actual = await prisma.corteCaja.findUniqueOrThrow({ where: { id } });
   if (actual.completadoEn) throw new CorteCompletadoError();
   const diferencia = efectivoContado - Number(actual.efectivoContado);
+  // Se volvio a contar: lo que debia haber es el saldo de este momento.
+  const enVivo = await saldosEnVivoSiEsHoy(actual.fecha);
   return prisma.corteCaja.update({
     where: { id },
     data: {
       efectivoContado,
       efectivoCuadra,
       observacion: observacion.trim() || null,
+      ...(enVivo ? { efectivoEsperado: enVivo.efectivo } : {}),
       ...(diferencia ? { balanzaTotal: { increment: diferencia } } : {}),
     },
   });
@@ -918,10 +976,14 @@ export async function completarCorte(id: string, saldoBancoContado: number, nomb
   const actual = await prisma.corteCaja.findUniqueOrThrow({ where: { id } });
   if (actual.completadoEn) throw new CorteCompletadoError();
   const anterior = actual.saldoBancoContado === null ? 0 : Number(actual.saldoBancoContado);
+  // El banco se compara contra el saldo en vivo al capturarlo (lo mismo que
+  // ve el admin en pantalla), y eso queda guardado.
+  const config = await prisma.configuracion.findUnique({ where: { id: 'singleton' } });
   return prisma.corteCaja.update({
     where: { id },
     data: {
       saldoBancoContado,
+      bancoEsperado: config ? Number(config.saldoBancoActual) : 0,
       balanzaTotal: { increment: saldoBancoContado - anterior },
       completadoEn: new Date(),
       completadoPorNombre: nombreAdmin,

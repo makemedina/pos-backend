@@ -52,3 +52,23 @@ Las dos son la misma ganancia vista en días distintos; nunca se suman entre sí
 completo como ganancia (el costo del envío va en Gastos). Cada pago de una
 nota lleva su parte proporcional del cargo (desde el 2026-12-15; los pagos
 anteriores no la tienen).
+
+## Corte de caja
+
+Las cuentas del corte viven en `src/services/cuadre.ts`. El servidor hace
+las cuentas; la pantalla solo resta lo que se va contando.
+
+**Efectivo que debía haber**: mientras el corte no se cierra, el saldo de
+efectivo en vivo del sistema (lo mueven ventas, abonos, compras, gastos,
+pagos a proveedores y depósitos). Al guardar el corte (o volver a contar)
+se guarda ese número con el corte, y ya cerrado se muestra siempre el
+guardado. Los cortes anteriores al 2026-12-15 no lo tienen: se calcula con
+el efectivo del corte anterior más los movimientos del día.
+
+**Banco que debía haber**: igual, con el saldo de banco en vivo; se guarda
+cuando se captura el banco (el vendedor no lo captura, lo completa el admin).
+
+**Balanza**: todo lo que tiene el negocio menos lo que debe: efectivo +
+banco + cartera (saldo total de todos los clientes) + inventario a costo −
+lo que se debe a proveedores. **Balanza esperada**: la del corte anterior +
+ganancia de lo vendido − gastos.
