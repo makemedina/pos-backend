@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  efectivoEsperadoPorMovimientos,
   efectivoPorMovimientos,
   efectivoEsperado,
   bancoEsperado,
@@ -32,21 +33,23 @@ describe('efectivo que debía haber en un corte', () => {
   const guardado = { efectivoEsperado: 4800, bancoEsperado: 900, saldoBancoContado: 900, completado: true };
 
   it('corte sin guardar: el saldo en vivo del sistema', () => {
-    expect(efectivoEsperado({ ...base, corte: null, esDeHoy: true })).toBe(5000);
+    expect(efectivoEsperado({ ...base, corte: null })).toBe(5000);
   });
 
-  it('corte de hoy guardado pero sin completar: en vivo (se puede volver a contar)', () => {
-    expect(efectivoEsperado({ ...base, corte: { ...guardado, completado: false }, esDeHoy: true })).toBe(5000);
+  it('corte guardado sin completar: lo que se guardó al contarlo, no el saldo en vivo', () => {
+    expect(efectivoEsperado({ ...base, corte: { ...guardado, completado: false } })).toBe(4800);
   });
 
-  it('corte cerrado: lo que se guardó al cerrarlo, aunque después cambien las cosas', () => {
-    expect(efectivoEsperado({ ...base, corte: guardado, esDeHoy: true })).toBe(4800);
-    expect(efectivoEsperado({ ...base, corte: { ...guardado, completado: false }, esDeHoy: false })).toBe(4800);
+  it('corte cerrado: lo que se guardó, aunque después cambien las cosas', () => {
+    expect(efectivoEsperado({ ...base, corte: guardado })).toBe(4800);
   });
 
   it('corte viejo sin lo esperado guardado: corte anterior + movimientos (como antes)', () => {
     const viejo = { ...guardado, efectivoEsperado: null };
-    expect(efectivoEsperado({ ...base, corte: viejo, esDeHoy: false })).toBe(1300);
+    expect(efectivoEsperado({ ...base, corte: viejo })).toBe(1300);
+    expect(efectivoEsperadoPorMovimientos(viejo)).toBe(true);
+    expect(efectivoEsperadoPorMovimientos(guardado)).toBe(false);
+    expect(efectivoEsperadoPorMovimientos(null)).toBe(false);
   });
 });
 

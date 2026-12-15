@@ -510,7 +510,6 @@ export async function corteDelDia(
     : null;
   const efectivoEsperado = cuadre.efectivoEsperado({
     corte: corteParaCuadre,
-    esDeHoy: inicioDia.getTime() === normalizarFecha(new Date()).getTime(),
     saldoEfectivoSistema,
     efectivoAyer,
     movimientos: {
@@ -664,6 +663,9 @@ export async function corteDelDia(
     // Cuanto debia haber (cuadre.ts): publico el de efectivo; el de banco
     // y la balanza sin conteo los quita la ruta a quien no es admin.
     efectivoEsperado,
+    // true: cortes guardados antes del 2026-12-15; la pantalla muestra el
+    // desglose "corte anterior + movimientos" que suma ese total.
+    efectivoEsperadoPorMovimientos: cuadre.efectivoEsperadoPorMovimientos(corteParaCuadre),
     bancoEsperado,
     canceladas: {
       ventas: ventasCanceladasHoy.map((v) => ({

@@ -34,22 +34,26 @@ export interface CorteGuardadoParaCuadre {
 
 /**
  * Efectivo que debia haber en un corte:
- *  - Sin guardar, o guardado hoy y sin completar (todavia se puede volver
- *    a contar): el saldo en vivo del sistema.
- *  - Ya cerrado: lo que se guardo al cerrarlo, para que se vea igual que
- *    ese dia. Los cortes anteriores al 2026-12-15 no lo tienen guardado:
- *    se calcula con el efectivo del corte anterior mas los movimientos.
+ *  - Sin guardar: el saldo en vivo del sistema.
+ *  - Ya guardado: lo que se guardo al contarlo (al guardar o al volver a
+ *    contar), para que no se mueva con lo que pase despues del conteo.
+ *  - Guardado antes del 2026-12-15 (no lo tiene guardado): el efectivo del
+ *    corte anterior mas los movimientos, como antes.
  */
 export function efectivoEsperado(p: {
   corte: CorteGuardadoParaCuadre | null;
-  esDeHoy: boolean;
   saldoEfectivoSistema: number;
   efectivoAyer: number | null;
   movimientos: MovimientosEfectivo;
 }): number | null {
-  if (!p.corte || (p.esDeHoy && !p.corte.completado)) return p.saldoEfectivoSistema;
+  if (!p.corte) return p.saldoEfectivoSistema;
   if (p.corte.efectivoEsperado !== null) return p.corte.efectivoEsperado;
   return efectivoPorMovimientos(p.efectivoAyer, p.movimientos);
+}
+
+/** true si el efectivo esperado sale de "corte anterior + movimientos" (cortes guardados antes del 2026-12-15). */
+export function efectivoEsperadoPorMovimientos(corte: CorteGuardadoParaCuadre | null): boolean {
+  return !!corte && corte.efectivoEsperado === null;
 }
 
 /**

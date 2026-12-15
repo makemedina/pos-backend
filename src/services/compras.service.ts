@@ -5,7 +5,7 @@ import { autorizarCancelacion, esMismoDia } from './cancelaciones';
 import { verificarSaldoBancoSuficiente } from './configuracion.service';
 import { fechaLocalDesdeString } from '../utils/fecha';
 import { redondearCentavos } from '../utils/dinero';
-import { estadoPagoNota, repartirSaldoAFavor } from './cuentas';
+import { estadoPagoNota, repartirSaldoAFavor, saldoAFavorDePagosProveedor } from './cuentas';
 import { subirImagenR2, descargarImagenR2 } from './imagenesR2.service';
 import { correccionesDe } from './correcciones.service';
 
@@ -139,8 +139,7 @@ export async function crearCompra(input: CrearCompraInput) {
     // favor se aplica solo a esta factura nueva (hasta donde alcance).
     if (saldoPendiente > 0) {
       await tx.$queryRaw`SELECT id FROM "Proveedor" WHERE id = ${input.proveedorId} FOR UPDATE`;
-      const proveedor = await tx.proveedor.findUniqueOrThrow({ where: { id: input.proveedorId } });
-      const aAplicar = redondearCentavos(Math.min(Number(proveedor.saldoAFavor), saldoPendiente));
+      const aAplicar = redondearCentavos(Math.min(await saldoAFavorDeProveedor(tx, input.proveedorId), saldoPendiente));
       if (aAplicar > 0) {
         await tx.pagoCompra.create({
           data: {
@@ -187,6 +186,20 @@ export class SaldoAFavorProveedorYaUsadoError extends Error {
  * quita el saldo a favor que ese pago habia generado por pagar de mas.
  * El saldoPendiente de la factura lo ajusta cada llamador.
  */
+/**
+ * Saldo a favor del proveedor sacado de sus pagos, con la regla de
+ * cuentas.ts (lo que se pago de mas menos lo que ya se uso). Proveedor.saldoAFavor
+ * se sigue guardando, pero las decisiones de cuanto hay disponible usan esto.
+ * Los pagos de una compra cancelada no cuentan: al cancelarla se revirtieron.
+ */
+export async function saldoAFavorDeProveedor(tx: Prisma.TransactionClient, proveedorId: string): Promise<number> {
+  const pagos = await tx.pagoCompra.findMany({
+    where: { compra: { proveedorId } },
+    select: { monto: true, metodoPago: true, excedenteAFavor: true, cancelado: true, compra: { select: { cancelada: true } } },
+  });
+  return saldoAFavorDePagosProveedor(pagos.map((p) => ({ ...p, cancelado: p.cancelado || p.compra.cancelada })));
+}
+
 async function revertirMovimientosPagoCompra(
   tx: Prisma.TransactionClient,
   pago: { monto: Prisma.Decimal; metodoPago: string; excedenteAFavor: Prisma.Decimal },
@@ -197,8 +210,10 @@ async function revertirMovimientosPagoCompra(
 
   if (excedente > 0) {
     await tx.$queryRaw`SELECT id FROM "Proveedor" WHERE id = ${proveedorId} FOR UPDATE`;
-    const proveedor = await tx.proveedor.findUniqueOrThrow({ where: { id: proveedorId } });
-    if (Number(proveedor.saldoAFavor) + 0.005 < excedente) {
+    // Quien llama ya marco cancelado este pago (o su compra), asi que la
+    // regla ya no cuenta su excedente: si el saldo quedaria negativo es que
+    // ese excedente ya se uso en otra factura.
+    if ((await saldoAFavorDeProveedor(tx, proveedorId)) < -0.005) {
       throw new SaldoAFavorProveedorYaUsadoError();
     }
     await tx.proveedor.update({ where: { id: proveedorId }, data: { saldoAFavor: { decrement: excedente } } });
@@ -270,8 +285,7 @@ async function aplicarPagoCompra(
       );
     }
     await tx.$queryRaw`SELECT id FROM "Proveedor" WHERE id = ${compra.proveedorId} FOR UPDATE`;
-    const proveedor = await tx.proveedor.findUniqueOrThrow({ where: { id: compra.proveedorId } });
-    const disponible = Number(proveedor.saldoAFavor);
+    const disponible = await saldoAFavorDeProveedor(tx, compra.proveedorId);
     if (monto > disponible + 0.005) {
       throw new SaldoAFavorProveedorInsuficienteError(disponible);
     }
@@ -383,8 +397,8 @@ export async function registrarPagoMultiCompra(
   return prisma.$transaction(async (tx) => {
     let favorDisponible = 0;
     if (usarSaldoAFavor && metodoPago !== 'saldo_favor') {
-      const proveedor = await tx.proveedor.findUniqueOrThrow({ where: { id: proveedorId } });
-      favorDisponible = Number(proveedor.saldoAFavor);
+      await tx.$queryRaw`SELECT id FROM "Proveedor" WHERE id = ${proveedorId} FOR UPDATE`;
+      favorDisponible = await saldoAFavorDeProveedor(tx, proveedorId);
     }
 
     const partes = repartirSaldoAFavor(favorDisponible, asignacionesValidas);
