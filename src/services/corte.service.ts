@@ -524,7 +524,8 @@ export async function corteDelDia(
       ? {
           id: corteExistente.id,
           efectivoContado: Number(corteExistente.efectivoContado),
-          saldoBancoContado: Number(corteExistente.saldoBancoContado),
+          saldoBancoContado: corteExistente.saldoBancoContado === null ? null : Number(corteExistente.saldoBancoContado),
+          efectivoCuadra: corteExistente.efectivoCuadra,
           utilidadDia: Number(corteExistente.utilidadDia),
           valorInventario: Number(corteExistente.valorInventario),
           balanzaTotal: Number(corteExistente.balanzaTotal),
@@ -695,9 +696,11 @@ export async function corteDelDia(
 export async function guardarCorteCaja(
   registradoPorId: string,
   efectivoContado: number,
-  saldoBancoContado: number,
+  // null = lo captura despues el administrador (corte hecho por vendedor).
+  saldoBancoContado: number | null,
   fechaCorte?: Date,
-  observacion?: string
+  observacion?: string,
+  efectivoCuadra?: boolean
 ) {
   const hoy = normalizarFecha(fechaCorte ?? new Date());
   const fin = finDelDia(hoy);
@@ -760,7 +763,7 @@ export async function guardarCorteCaja(
   // deben los clientes, mas el valor del inventario a costo, menos lo
   // que se le debe a los proveedores.
   const balanzaTotal =
-    efectivoContado + saldoBancoContado + carteraPendiente + valorInventario - cuentasPorPagar;
+    efectivoContado + (saldoBancoContado ?? 0) + carteraPendiente + valorInventario - cuentasPorPagar;
 
   try {
     return await prisma.corteCaja.create({
@@ -769,6 +772,7 @@ export async function guardarCorteCaja(
         fecha: hoy,
         efectivoContado,
         saldoBancoContado,
+        efectivoCuadra: efectivoCuadra ?? null,
         utilidadDia,
         gastosDia,
         valorInventario,
@@ -801,7 +805,8 @@ export async function listarCortes() {
     id: string;
     fecha: Date;
     efectivoContado: number;
-    saldoBancoContado: number;
+    saldoBancoContado: number | null;
+    efectivoCuadra: boolean | null;
     utilidadDia: number;
     gastosDia: number;
     valorInventario: number;
@@ -849,7 +854,8 @@ export async function listarCortes() {
       id: c.id,
       fecha: c.fecha,
       efectivoContado: Number(c.efectivoContado),
-      saldoBancoContado: Number(c.saldoBancoContado),
+      saldoBancoContado: c.saldoBancoContado === null ? null : Number(c.saldoBancoContado),
+      efectivoCuadra: c.efectivoCuadra,
       utilidadDia,
       gastosDia,
       valorInventario: Number(c.valorInventario),
@@ -875,12 +881,22 @@ export async function listarCortes() {
 export async function actualizarCorteCaja(
   id: string,
   efectivoContado: number,
-  saldoBancoContado: number,
+  saldoBancoContado: number | null,
   observacion?: string
 ) {
+  const actual = await prisma.corteCaja.findUniqueOrThrow({ where: { id } });
+  // Si el banco estaba pendiente (corte de vendedor), la balanza se guardo
+  // con banco en 0: al capturarlo se le suma, para que la balanza de ese
+  // dia (y el cuadre del dia siguiente) incluya el banco real.
+  const ajusteBalanza = actual.saldoBancoContado === null && saldoBancoContado !== null ? saldoBancoContado : 0;
   return prisma.corteCaja.update({
     where: { id },
-    data: { efectivoContado, saldoBancoContado, observacion: observacion?.trim() || null },
+    data: {
+      efectivoContado,
+      saldoBancoContado,
+      observacion: observacion?.trim() || null,
+      ...(ajusteBalanza ? { balanzaTotal: { increment: ajusteBalanza } } : {}),
+    },
   });
 }
 

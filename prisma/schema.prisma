@@ -663,7 +663,13 @@ model CorteCaja {
   creadoEn                       DateTime @default(now())
   actualizadoEn                  DateTime @updatedAt
   efectivoContado                Decimal  @db.Decimal(12, 2)
-  saldoBancoContado              Decimal  @db.Decimal(12, 2)
+  // null = pendiente: el corte lo hizo un vendedor (no ve bancos) y el
+  // administrador todavia no captura el saldo del banco.
+  saldoBancoContado              Decimal? @db.Decimal(12, 2)
+  // Casilla "el efectivo de la liquidacion cuadra" que se marca al
+  // guardar el corte. false = no cuadra (con observacion obligatoria);
+  // null = corte anterior a esta casilla.
+  efectivoCuadra                 Boolean?
   utilidadDia                    Decimal  @default(0) @db.Decimal(12, 2)
   gastosDia                      Decimal  @default(0) @db.Decimal(12, 2)
   valorInventario                Decimal  @default(0) @db.Decimal(12, 2)

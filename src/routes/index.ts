@@ -200,9 +200,14 @@ router.use(requireAuth);
 
 // ---------- CONFIGURACION (negocio, recibo, impresora) ----------
 
-router.get('/configuracion', async (_req, res) => {
+router.get('/configuracion', async (req, res) => {
   try {
     const config = await obtenerConfiguracion();
+    // El saldo del banco solo lo ve el administrador.
+    if (req.usuario!.rolBase !== 'administrador') {
+      const { saldoBancoActual, ...resto } = config as any;
+      return res.json(resto);
+    }
     res.json(config);
   } catch (err) {
     console.error(err);
@@ -2024,6 +2029,24 @@ router.get('/analitica/clientes-en-riesgo', requierePermiso('puedeVerCarteraGene
 
 // ---------- CORTE DIARIO ----------
 
+// El vendedor no ve bancos: ni cuanto lleva el sistema, ni lo capturado,
+// ni la balanza (que incluye el banco). Solo el administrador.
+function ocultarBancoSiNoEsAdmin<T extends Record<string, any>>(req: any, dato: T): T {
+  if (req.usuario!.rolBase === 'administrador') return dato;
+  const { saldoBancoSistema, saldoBancoContado, balanzaTotal, balanzaAyer, balanzaEsperada, diferenciaCuadre, ...resto } = dato;
+  if (resto.corteExistente) {
+    const { saldoBancoContado: _b, balanzaTotal: _t, ...corte } = resto.corteExistente;
+    (resto as any).corteExistente = corte;
+  }
+  return resto as T;
+}
+
+function numeroOpcional(valor: unknown): number | null {
+  if (valor === null || valor === undefined || valor === '') return null;
+  const n = Number(valor);
+  return Number.isFinite(n) ? n : null;
+}
+
 function ocultarUtilidadSiNoTienePermiso<T extends Record<string, any>>(req: any, dato: T): T {
   const puedeVer = req.usuario!.rolBase === 'administrador' || req.usuario!.permisos?.puedeVerUtilidad;
   if (puedeVer) return dato;
@@ -2035,7 +2058,7 @@ router.get('/corte', async (req, res) => {
   try {
     const fecha = req.query.fecha ? fechaLocalDesdeString(req.query.fecha as string) : new Date();
     const corte = await corteDelDia(fecha, req.usuario!);
-    res.json(ocultarUtilidadSiNoTienePermiso(req, corte));
+    res.json(ocultarBancoSiNoEsAdmin(req, ocultarUtilidadSiNoTienePermiso(req, corte)));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al armar el corte del dia' });
@@ -2044,7 +2067,17 @@ router.get('/corte', async (req, res) => {
 
 router.post('/corte/caja', async (req, res) => {
   try {
-    const { efectivoContado, saldoBancoContado, fecha, observacion } = req.body;
+    const { efectivoContado, saldoBancoContado, fecha, observacion, efectivoCuadra } = req.body;
+    const esAdmin = req.usuario!.rolBase === 'administrador';
+
+    // Casilla obligatoria: el que guarda el corte confirma si el efectivo
+    // de la liquidacion cuadra. Si no cuadra, tiene que explicar por que.
+    if (typeof efectivoCuadra !== 'boolean') {
+      return res.status(400).json({ error: 'Marca si el efectivo de la liquidación cuadra o no.' });
+    }
+    if (!efectivoCuadra && !String(observacion ?? '').trim()) {
+      return res.status(400).json({ error: 'Si el efectivo no cuadra, escribe en la observación por qué.' });
+    }
 
     // Elegir una fecha distinta a "hoy" es para casos especiales (como
     // capturar el punto de partida de ayer al arrancar el sistema) --
@@ -2057,9 +2090,11 @@ router.post('/corte/caja', async (req, res) => {
     const corte = await guardarCorteCaja(
       req.usuario!.id,
       Number(efectivoContado),
-      Number(saldoBancoContado),
+      // El vendedor no captura banco: queda pendiente para el administrador.
+      esAdmin ? numeroOpcional(saldoBancoContado) : null,
       fecha ? fechaLocalDesdeString(fecha) : undefined,
-      observacion
+      observacion,
+      efectivoCuadra
     );
     res.status(201).json(corte);
   } catch (err) {
@@ -2074,7 +2109,7 @@ router.post('/corte/caja', async (req, res) => {
 router.get('/corte/historial', async (req, res) => {
   try {
     const cortes = await listarCortes();
-    const resultado = cortes.map((c) => ocultarUtilidadSiNoTienePermiso(req, c));
+    const resultado = cortes.map((c) => ocultarBancoSiNoEsAdmin(req, ocultarUtilidadSiNoTienePermiso(req, c)));
     res.json(resultado);
   } catch (err) {
     console.error(err);
@@ -2086,7 +2121,7 @@ router.get('/corte/historial', async (req, res) => {
 router.put('/corte/caja/:id', requiereAdmin, async (req, res) => {
   try {
     const { efectivoContado, saldoBancoContado, observacion } = req.body;
-    const corte = await actualizarCorteCaja(req.params.id, Number(efectivoContado), Number(saldoBancoContado), observacion);
+    const corte = await actualizarCorteCaja(req.params.id, Number(efectivoContado), numeroOpcional(saldoBancoContado), observacion);
     res.json(corte);
   } catch (err) {
     console.error(err);
