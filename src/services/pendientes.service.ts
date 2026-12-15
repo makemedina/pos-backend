@@ -1,4 +1,5 @@
 import { prisma } from '../prisma';
+import { ZONA_HORARIA } from '../utils/fecha';
 
 // Un pendiente es de "un dia", no de una hora: se guarda como medianoche
 // UTC de ese dia calendario para que no dependa de la zona horaria del
@@ -11,9 +12,9 @@ function normalizarFecha(fecha: Date) {
 
 const UN_DIA_MS = 24 * 60 * 60 * 1000;
 
-function hoyEnCuliacan() {
+function hoyEnLaSucursal() {
   // en-CA da el formato YYYY-MM-DD
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mazatlan' }).format(new Date());
+  return new Intl.DateTimeFormat('en-CA', { timeZone: ZONA_HORARIA }).format(new Date());
 }
 
 const INCLUIR_CLIENTE = { registradoPor: true, cliente: true } as const;
@@ -33,7 +34,7 @@ export async function listarPendientes(incluirHechos = false) {
 
 /** Los pendientes programados para hoy -- se muestran junto a "Llamadas de hoy". */
 export async function listarPendientesDeHoy(hoyStr?: string) {
-  const [anio, mes, dia] = (hoyStr && /^\d{4}-\d{2}-\d{2}$/.test(hoyStr) ? hoyStr : hoyEnCuliacan())
+  const [anio, mes, dia] = (hoyStr && /^\d{4}-\d{2}-\d{2}$/.test(hoyStr) ? hoyStr : hoyEnLaSucursal())
     .split('-')
     .map(Number);
   const inicio = new Date(Date.UTC(anio, mes - 1, dia));

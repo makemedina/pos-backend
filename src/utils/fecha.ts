@@ -12,3 +12,9 @@ export function fechaLocalDesdeString(fechaStr: string): Date {
   const [anio, mes, dia] = fechaStr.split('-').map(Number);
   return new Date(anio, mes - 1, dia);
 }
+
+// Zona horaria de la sucursal. Cada servidor la recibe en la variable TZ
+// de Railway (Culiacan: America/Mazatlan, Tijuana: America/Tijuana); con
+// ella Node ya calcula "hoy" y las medianoches en hora local. Si falta, se
+// usa la de Culiacan.
+export const ZONA_HORARIA = process.env.TZ || 'America/Mazatlan';

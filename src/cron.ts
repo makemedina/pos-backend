@@ -4,12 +4,12 @@ import { sugerirDiasCompraAutomaticamente } from './services/clientes.service';
 import { notificarPendientesDeHoy } from './services/push.service';
 import { enviarComprasPendientesAMeta } from './services/metaCapi.service';
 import { purgarBitacoraYSesiones } from './services/bitacora.service';
+import { ZONA_HORARIA } from './utils/fecha';
 
 /**
  * Respaldo automatico de toda la base de datos, todos los dias a
- * medianoche hora de Culiacan (America/Mazatlan -- node-cron calcula la
- * hora correcta el mismo sin que este servidor tenga que correr en esa
- * zona horaria).
+ * medianoche hora de la sucursal (ZONA_HORARIA: America/Mazatlan en
+ * Culiacan, America/Tijuana en Tijuana -- node-cron calcula la hora).
  */
 export function iniciarTareasProgramadas() {
   cron.schedule(
@@ -26,7 +26,7 @@ export function iniciarTareasProgramadas() {
         }
       }
     },
-    { timezone: 'America/Mazatlan' }
+    { timezone: ZONA_HORARIA }
   );
 
   cron.schedule(
@@ -39,7 +39,7 @@ export function iniciarTareasProgramadas() {
         console.error('[dias de llamada sugeridos] Fallo:', err);
       }
     },
-    { timezone: 'America/Mazatlan' }
+    { timezone: ZONA_HORARIA }
   );
 
   // Tambien una vez al arrancar, para que un cliente que ya junto
@@ -62,7 +62,7 @@ export function iniciarTareasProgramadas() {
         console.error('[pendientes push] Fallo:', err);
       }
     },
-    { timezone: 'America/Mazatlan' }
+    { timezone: ZONA_HORARIA }
   );
 
   // Retencion: borra sesiones vencidas y bitacora de mas de un año.
@@ -76,7 +76,7 @@ export function iniciarTareasProgramadas() {
         console.error('[retencion] Fallo:', err);
       }
     },
-    { timezone: 'America/Mazatlan' }
+    { timezone: ZONA_HORARIA }
   );
 
   // Ventas a Meta (Conversions API), con unas horas de retraso para no
