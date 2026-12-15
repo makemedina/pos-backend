@@ -17,7 +17,7 @@ import { crearCompra, registrarPagoCompra, registrarPagoMultiCompra, facturasPen
 import { crearAjusteInventario, movimientosInventario, detalleMovimientosInventario, lotesDeVariante, reporteAntiguedadStock, obtenerAjustePorId, AutorizacionInvalidaError, StockInsuficienteParaAjusteError } from '../services/inventario.service';
 import { clasificacionClientes, clientesEnRiesgo, TIPOS_CLIENTE } from '../services/analitica.service';
 import { saldoAFavorDisponible, SaldoAFavorInsuficienteError } from '../services/saldoAFavor.service';
-import { corteDelDia, guardarCorteCaja, listarCortes, actualizarCorteCaja, eliminarCorteCaja, CorteYaExisteError } from '../services/corte.service';
+import { corteDelDia, guardarCorteCaja, listarCortes, actualizarCorteCaja, eliminarCorteCaja, CorteYaExisteError, CorteCompletadoError, modificarConteoCorte, completarCorte } from '../services/corte.service';
 import { fechaLocalDesdeString } from '../utils/fecha';
 import {
   listarProspectos,
@@ -2029,13 +2029,17 @@ router.get('/analitica/clientes-en-riesgo', requierePermiso('puedeVerCarteraGene
 
 // ---------- CORTE DIARIO ----------
 
-// El vendedor no ve bancos: ni cuanto lleva el sistema, ni lo capturado,
-// ni la balanza (que incluye el banco). Solo el administrador.
+// El vendedor no ve bancos (ni cuanto lleva el sistema, ni lo capturado)
+// ni "que tan bien le fue al negocio" (utilidad, inventario, balanza),
+// aunque tenga el permiso de ver utilidad. Solo el administrador.
 function ocultarBancoSiNoEsAdmin<T extends Record<string, any>>(req: any, dato: T): T {
   if (req.usuario!.rolBase === 'administrador') return dato;
-  const { saldoBancoSistema, saldoBancoContado, balanzaTotal, balanzaAyer, balanzaEsperada, diferenciaCuadre, ...resto } = dato;
+  const {
+    saldoBancoSistema, saldoBancoContado, balanzaTotal, balanzaAyer, balanzaEsperada, diferenciaCuadre,
+    utilidadDia, gastosDia, valorInventario, ...resto
+  } = dato;
   if (resto.corteExistente) {
-    const { saldoBancoContado: _b, balanzaTotal: _t, ...corte } = resto.corteExistente;
+    const { saldoBancoContado: _b, balanzaTotal: _t, utilidadDia: _u, valorInventario: _v, ...corte } = resto.corteExistente;
     (resto as any).corteExistente = corte;
   }
   return resto as T;
@@ -2094,7 +2098,8 @@ router.post('/corte/caja', async (req, res) => {
       esAdmin ? numeroOpcional(saldoBancoContado) : null,
       fecha ? fechaLocalDesdeString(fecha) : undefined,
       observacion,
-      efectivoCuadra
+      efectivoCuadra,
+      req.usuario!.nombre
     );
     res.status(201).json(corte);
   } catch (err) {
@@ -2121,11 +2126,53 @@ router.get('/corte/historial', async (req, res) => {
 router.put('/corte/caja/:id', requiereAdmin, async (req, res) => {
   try {
     const { efectivoContado, saldoBancoContado, observacion } = req.body;
-    const corte = await actualizarCorteCaja(req.params.id, Number(efectivoContado), numeroOpcional(saldoBancoContado), observacion);
+    const corte = await actualizarCorteCaja(
+      req.params.id,
+      Number(efectivoContado),
+      numeroOpcional(saldoBancoContado),
+      observacion,
+      req.usuario!.nombre
+    );
     res.json(corte);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al actualizar el corte de caja' });
+  }
+});
+
+// Paso 1 (corregir): modificar el conteo de efectivo, la casilla "cuadra"
+// y la observacion mientras el administrador no complete el corte.
+router.patch('/corte/caja/:id/conteo', async (req, res) => {
+  try {
+    const { efectivoContado, efectivoCuadra, observacion } = req.body;
+    const efectivo = Number(efectivoContado);
+    if (!Number.isFinite(efectivo)) return res.status(400).json({ error: 'Escribe el efectivo contado.' });
+    if (typeof efectivoCuadra !== 'boolean') {
+      return res.status(400).json({ error: 'Marca si el efectivo de la liquidación cuadra o no.' });
+    }
+    if (!efectivoCuadra && !String(observacion ?? '').trim()) {
+      return res.status(400).json({ error: 'Si el efectivo no cuadra, escribe en la observación por qué.' });
+    }
+    const corte = await modificarConteoCorte(req.params.id, efectivo, efectivoCuadra, String(observacion ?? ''));
+    res.json({ id: corte.id });
+  } catch (err) {
+    if (err instanceof CorteCompletadoError) return res.status(409).json({ error: err.message, code: 'CORTE_COMPLETADO' });
+    console.error(err);
+    res.status(500).json({ error: 'No se pudo modificar el corte' });
+  }
+});
+
+// Paso 2: el administrador captura el banco y completa el corte.
+router.post('/corte/caja/:id/completar', requiereAdmin, async (req, res) => {
+  try {
+    const banco = numeroOpcional(req.body?.saldoBancoContado);
+    if (banco === null) return res.status(400).json({ error: 'Captura el saldo en banco para completar el corte.' });
+    const corte = await completarCorte(req.params.id, banco, req.usuario!.nombre);
+    res.json({ id: corte.id });
+  } catch (err) {
+    if (err instanceof CorteCompletadoError) return res.status(409).json({ error: err.message, code: 'CORTE_COMPLETADO' });
+    console.error(err);
+    res.status(500).json({ error: 'No se pudo completar el corte' });
   }
 });
 

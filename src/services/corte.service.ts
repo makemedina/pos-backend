@@ -5,6 +5,12 @@ import { totalCarteraVencida } from './cartera.service';
 
 type ClientePrisma = typeof prisma | Prisma.TransactionClient;
 
+export class CorteCompletadoError extends Error {
+  constructor() {
+    super('El administrador ya completó este corte: ya no se puede modificar.');
+  }
+}
+
 export class CorteYaExisteError extends Error {
   constructor() {
     super('Ya existe un corte de caja para el dia de hoy. Para corregirlo, editalo desde el historico.');
@@ -244,7 +250,7 @@ export async function corteDelDia(
   // anterior (el ultimo antes de este) -- todo lo demas depende del
   // rango [desde, fin] que sale de aqui.
   const [corteExistente, corteAnterior] = await Promise.all([
-    prisma.corteCaja.findUnique({ where: { fecha: inicioDia } }),
+    prisma.corteCaja.findUnique({ where: { fecha: inicioDia }, include: { registradoPor: { select: { nombre: true } } } }),
     prisma.corteCaja.findFirst({ where: { fecha: { lt: inicioDia } }, orderBy: { fecha: 'desc' } }),
   ]);
 
@@ -526,6 +532,10 @@ export async function corteDelDia(
           efectivoContado: Number(corteExistente.efectivoContado),
           saldoBancoContado: corteExistente.saldoBancoContado === null ? null : Number(corteExistente.saldoBancoContado),
           efectivoCuadra: corteExistente.efectivoCuadra,
+          registradoPor: corteExistente.registradoPor.nombre,
+          creadoEn: corteExistente.creadoEn,
+          completadoEn: corteExistente.completadoEn,
+          completadoPorNombre: corteExistente.completadoPorNombre,
           utilidadDia: Number(corteExistente.utilidadDia),
           valorInventario: Number(corteExistente.valorInventario),
           balanzaTotal: Number(corteExistente.balanzaTotal),
@@ -700,7 +710,9 @@ export async function guardarCorteCaja(
   saldoBancoContado: number | null,
   fechaCorte?: Date,
   observacion?: string,
-  efectivoCuadra?: boolean
+  efectivoCuadra?: boolean,
+  // Si el administrador lo captura con banco, queda completado de una vez.
+  nombreRegistrador?: string
 ) {
   const hoy = normalizarFecha(fechaCorte ?? new Date());
   const fin = finDelDia(hoy);
@@ -773,6 +785,7 @@ export async function guardarCorteCaja(
         efectivoContado,
         saldoBancoContado,
         efectivoCuadra: efectivoCuadra ?? null,
+        ...(saldoBancoContado !== null ? { completadoEn: new Date(), completadoPorNombre: nombreRegistrador ?? null } : {}),
         utilidadDia,
         gastosDia,
         valorInventario,
@@ -807,6 +820,8 @@ export async function listarCortes() {
     efectivoContado: number;
     saldoBancoContado: number | null;
     efectivoCuadra: boolean | null;
+    completadoEn: Date | null;
+    completadoPorNombre: string | null;
     utilidadDia: number;
     gastosDia: number;
     valorInventario: number;
@@ -856,6 +871,8 @@ export async function listarCortes() {
       efectivoContado: Number(c.efectivoContado),
       saldoBancoContado: c.saldoBancoContado === null ? null : Number(c.saldoBancoContado),
       efectivoCuadra: c.efectivoCuadra,
+      completadoEn: c.completadoEn,
+      completadoPorNombre: c.completadoPorNombre,
       utilidadDia,
       gastosDia,
       valorInventario: Number(c.valorInventario),
@@ -882,7 +899,8 @@ export async function actualizarCorteCaja(
   id: string,
   efectivoContado: number,
   saldoBancoContado: number | null,
-  observacion?: string
+  observacion?: string,
+  nombreAdmin?: string
 ) {
   const actual = await prisma.corteCaja.findUniqueOrThrow({ where: { id } });
   // Si el banco estaba pendiente (corte de vendedor), la balanza se guardo
@@ -896,6 +914,55 @@ export async function actualizarCorteCaja(
       saldoBancoContado,
       observacion: observacion?.trim() || null,
       ...(ajusteBalanza ? { balanzaTotal: { increment: ajusteBalanza } } : {}),
+      // Capturar el banco desde el historico tambien completa el corte.
+      ...(saldoBancoContado !== null && !actual.completadoEn
+        ? { completadoEn: new Date(), completadoPorNombre: nombreAdmin ?? null }
+        : {}),
+    },
+  });
+}
+
+/**
+ * Paso 1 (corregir): quien guardo el corte modifica su conteo de efectivo,
+ * la casilla "cuadra" y la observacion -- solo mientras el administrador
+ * no lo haya completado. La balanza guardada incluye el efectivo, asi que
+ * se ajusta por la diferencia.
+ */
+export async function modificarConteoCorte(
+  id: string,
+  efectivoContado: number,
+  efectivoCuadra: boolean,
+  observacion: string
+) {
+  const actual = await prisma.corteCaja.findUniqueOrThrow({ where: { id } });
+  if (actual.completadoEn) throw new CorteCompletadoError();
+  const diferencia = efectivoContado - Number(actual.efectivoContado);
+  return prisma.corteCaja.update({
+    where: { id },
+    data: {
+      efectivoContado,
+      efectivoCuadra,
+      observacion: observacion.trim() || null,
+      ...(diferencia ? { balanzaTotal: { increment: diferencia } } : {}),
+    },
+  });
+}
+
+/**
+ * Paso 2: el administrador revisa el corte, captura el banco y lo cierra.
+ * Si el banco estaba pendiente, se suma a la balanza guardada.
+ */
+export async function completarCorte(id: string, saldoBancoContado: number, nombreAdmin: string) {
+  const actual = await prisma.corteCaja.findUniqueOrThrow({ where: { id } });
+  if (actual.completadoEn) throw new CorteCompletadoError();
+  const anterior = actual.saldoBancoContado === null ? 0 : Number(actual.saldoBancoContado);
+  return prisma.corteCaja.update({
+    where: { id },
+    data: {
+      saldoBancoContado,
+      balanzaTotal: { increment: saldoBancoContado - anterior },
+      completadoEn: new Date(),
+      completadoPorNombre: nombreAdmin,
     },
   });
 }

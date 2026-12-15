@@ -670,6 +670,11 @@ model CorteCaja {
   // guardar el corte. false = no cuadra (con observacion obligatoria);
   // null = corte anterior a esta casilla.
   efectivoCuadra                 Boolean?
+  // Paso 2: el administrador reviso todo, capturo el banco y cerro el
+  // corte. Mientras sea null, quien lo guardo todavia puede modificar su
+  // conteo de efectivo, la casilla y la observacion.
+  completadoEn                   DateTime?
+  completadoPorNombre            String?
   utilidadDia                    Decimal  @default(0) @db.Decimal(12, 2)
   gastosDia                      Decimal  @default(0) @db.Decimal(12, 2)
   valorInventario                Decimal  @default(0) @db.Decimal(12, 2)
