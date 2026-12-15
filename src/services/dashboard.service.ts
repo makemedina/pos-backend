@@ -199,6 +199,39 @@ export async function obtenerDashboard(filters: DashboardFilters = {}) {
     }),
   ]);
 
+  // Utilidad por FECHA DE PAGO: lo que se cobro en el periodo (de ventas
+  // de cualquier fecha, incluidas notas viejas), convertido a utilidad con
+  // el margen de cada producto al que se asigno el pago. A diferencia de
+  // utilidadCobrada (que se queda en el periodo de la venta), esta no
+  // cambia despues: un abono de hoy cuenta hoy.
+  const pagosDelPeriodo = await prisma.pagoVenta.findMany({
+    where: { fecha: { gte: inicio, lte: fin }, cancelado: false, venta: { cancelada: false } },
+    include: {
+      asignaciones: { include: { ventaItem: true } },
+      venta: { select: { id: true, folio: true, fecha: true, cliente: { select: { nombre: true } } } },
+    },
+    orderBy: { fecha: 'desc' },
+  });
+  const pagosConUtilidad = pagosDelPeriodo.map((pago) => {
+    const utilidad = pago.asignaciones.reduce((acc, a) => {
+      const precio = Number(a.ventaItem.precioUnitario);
+      const margen = precio > 0 ? (precio - Number(a.ventaItem.costoUnitarioSnapshot)) / precio : 0;
+      return acc + Number(a.montoAsignado) * margen;
+    }, 0);
+    return {
+      pagoId: pago.id,
+      fecha: pago.fecha,
+      metodoPago: pago.metodoPago,
+      monto: Number(pago.monto),
+      utilidad,
+      ventaId: pago.venta.id,
+      folio: pago.venta.folio,
+      fechaVenta: pago.venta.fecha,
+      cliente: pago.venta.cliente.nombre,
+    };
+  });
+  const utilidadPorPagos = pagosConUtilidad.reduce((acc, p) => acc + p.utilidad, 0);
+
   const totalVentas = ventas.reduce((acc, venta) => acc + Number(venta.total), 0);
   const totalCobrado = ventas.reduce(
     (acc, venta) => acc + (Number(venta.total) - Number(venta.saldoPendiente)),
@@ -510,6 +543,9 @@ export async function obtenerDashboard(filters: DashboardFilters = {}) {
     // negocio despues de gastos, sin contar lo que todavia esta pendiente
     // de cobro en ventas a credito.
     utilidadNetaCobrada: utilidadCobrada - totalGastos,
+    utilidadPorPagos,
+    utilidadNetaPorPagos: utilidadPorPagos - totalGastos,
+    pagosConUtilidad,
     ventasCantidad,
     ticketMedio,
     porcentajeEfectivo,
