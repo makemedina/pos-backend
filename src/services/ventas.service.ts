@@ -50,11 +50,45 @@ export class StockInsuficienteError extends Error {
 }
 
 export class PrecioBajoCostoSinAutorizarError extends Error {
-  constructor(varianteId: string) {
-    super(
-      `El precio ofrecido para la variante ${varianteId} esta por debajo del costo y no tiene autorizacion`
-    );
+  constructor(public varianteId: string) {
+    super('Un precio de esta venta está por debajo del costo y necesita autorización de un administrador.');
   }
+}
+
+/**
+ * Regla de "precio bajo costo": vender `cantidad` a `precio` gasta los lotes
+ * del mas viejo al mas nuevo (FIFO); si el precio queda debajo del costo de
+ * cualquiera de los lotes que se gastarian, necesita autorizacion.
+ * Es la misma regla que aplica crearVenta lote por lote.
+ */
+export function consumoBajoCosto(
+  lotesFifo: { costoUnitario: number; cantidadDisponible: number }[],
+  cantidad: number,
+  precio: number
+): boolean {
+  let restante = cantidad;
+  for (const lote of lotesFifo) {
+    if (restante <= 0) break;
+    if (precio < lote.costoUnitario) return true;
+    restante -= Math.min(restante, lote.cantidadDisponible);
+  }
+  return false;
+}
+
+/**
+ * Para la pantalla de venta de quien no puede ver costos: contesta solo si
+ * el precio necesita autorizacion, sin revelar el costo.
+ */
+export async function precioRequiereAutorizacion(varianteId: string, cantidad: number, precio: number) {
+  const lotes = await prisma.loteInventario.findMany({
+    where: { varianteId, cantidadDisponible: { gt: 0 } },
+    orderBy: { fechaIngreso: 'asc' },
+  });
+  return consumoBajoCosto(
+    lotes.map((l) => ({ costoUnitario: Number(l.costoUnitario), cantidadDisponible: Number(l.cantidadDisponible) })),
+    cantidad,
+    precio
+  );
 }
 
 export class CargoDomicilioInvalidoError extends Error {

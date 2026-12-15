@@ -23,13 +23,8 @@ export const router = Router();
 
 router.get('/configuracion', async (req, res) => {
   try {
-    const config = await obtenerConfiguracion();
-    // El saldo del banco solo lo ve el administrador.
-    if (req.usuario!.rolBase !== 'administrador') {
-      const { saldoBancoActual, ...resto } = config as any;
-      return res.json(resto);
-    }
-    res.json(config);
+    // El saldo del banco lo quita Visibilidad si no es administrador.
+    res.json(await obtenerConfiguracion());
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al obtener la configuracion' });

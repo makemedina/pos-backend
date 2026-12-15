@@ -14,6 +14,7 @@ Este documento no es una certificación. SOC 2 requiere una auditoría de un CPA
 |---|---|---|---|
 | Autenticación obligatoria | Todas las rutas `/api` exigen sesión, menos `/auth/login` (`middleware/auth.ts`) | CC6.1 | A.8.5 |
 | Mínimo privilegio | Rol administrador/vendedor + 7 permisos granulares (`requierePermiso`) | CC6.3 | A.5.15, A.8.2 |
+| Visibilidad de datos | Toda respuesta de `/api` pasa por `services/visibilidad.ts`: quita costos, utilidad y banco (en cualquier nivel) a quien no tiene permiso; con pruebas que fingen ser un vendedor | CC6.3, C1.1 | A.5.15, A.8.3 |
 | PIN con hash | bcrypt (10 rondas); el hash nunca sale en ninguna respuesta (incluido `PUT /usuarios/:id/permisos`, que antes lo filtraba) | CC6.1 | A.8.5, A.5.17 |
 | Política de PIN | 4 a 8 dígitos, validado en el servidor al crear o cambiar | CC6.1 | A.5.17 |
 | Anti fuerza bruta | 5 fallos por teléfono → bloqueo 15 min; 30 fallos por IP en 15 min → bloqueo de la IP; el PIN de autorización comparte el contador | CC6.1, CC6.8 | A.8.5 |

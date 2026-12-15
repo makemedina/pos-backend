@@ -11,6 +11,7 @@ import {
   CargoDomicilioInvalidoError,
   cancelarVenta,
   VentaYaCanceladaError,
+  precioRequiereAutorizacion,
 } from '../services/ventas.service';
 import { SaldoAFavorInsuficienteError } from '../services/saldoAFavor.service';
 
@@ -29,6 +30,23 @@ import { requierePermiso } from '../middleware/auth';
 export const router = Router();
 
 // ---------- VENTAS ----------
+
+// Pantalla de venta, para quien no puede ver costos: "este precio necesita
+// autorizacion?" -- contesta solo si o no, nunca el costo.
+router.post('/ventas/revisar-precio', async (req, res) => {
+  const { varianteId, cantidad, precioUnitario } = req.body || {};
+  const cant = Number(cantidad);
+  const precio = Number(precioUnitario);
+  if (typeof varianteId !== 'string' || !Number.isFinite(cant) || cant <= 0 || !Number.isFinite(precio)) {
+    return res.status(400).json({ error: 'Faltan el producto, la cantidad o el precio.' });
+  }
+  try {
+    res.json({ bajoCosto: await precioRequiereAutorizacion(varianteId, cant, precio) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'No se pudo revisar el precio.' });
+  }
+});
 
 router.post('/ventas', async (req, res) => {
   try {

@@ -98,3 +98,20 @@ cada pago) menos lo que ya se usó para pagar otras facturas (pagos
 "saldo a favor"), sin contar cancelados. Se guarda en
 `Proveedor.saldoAFavor` y siempre debe ser igual a esa suma
 (`saldoAFavorDePagosProveedor`).
+
+## Lo que puede ver cada quien
+
+Vive en un solo módulo: `src/services/visibilidad.ts`. Toda respuesta del
+servidor pasa por ahí y se le quitan los campos que la persona no puede ver.
+
+**Visibilidad**: la tabla de quién ve qué. Costos (de lotes, compras, lo
+vendido y el valor de un ajuste) → quien tenga *ver costos*. Utilidad o
+ganancia → quien tenga *ver utilidad*. Banco (saldo, contado, lo que debía
+haber) → solo el administrador. Resultado del negocio en el corte (balanza,
+utilidad del día, gastos del día, valor del inventario) → solo el
+administrador, aunque el vendedor tenga *ver utilidad*.
+
+**Precio bajo costo**: el precio queda debajo del costo de alguno de los
+lotes que gastaría la venta (del más viejo al más nuevo). Necesita
+autorización. A quien no ve costos el servidor solo le contesta sí o no
+(`POST /api/ventas/revisar-precio`), nunca el costo.

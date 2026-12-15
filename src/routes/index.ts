@@ -2,6 +2,7 @@
 // de esta carpeta; aqui solo se juntan, en este orden.
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth';
+import { soloLoVisible } from '../services/visibilidad';
 import { router as entrada } from './entrada';
 import { router as admin } from './admin';
 import { router as whatsapp } from './whatsapp';
@@ -32,6 +33,11 @@ router.use(entrada);
 // endpoint (incluido cambiar permisos o el PIN de otro usuario) sin
 // autenticarse.
 router.use(requireAuth);
+
+// Lo que puede ver cada quien: toda respuesta pasa por Visibilidad antes de
+// salir, y se le quitan los costos, la utilidad o el banco si quien pregunta
+// no tiene permiso. Va aqui para que ninguna ruta se lo pueda saltar.
+router.use(soloLoVisible);
 
 router.use(admin);
 router.use(whatsapp);

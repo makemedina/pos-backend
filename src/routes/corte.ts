@@ -10,21 +10,8 @@ export const router = Router();
 
 // ---------- CORTE DIARIO ----------
 
-// El vendedor no ve bancos (ni cuanto lleva el sistema, ni lo capturado)
-// ni "que tan bien le fue al negocio" (utilidad, inventario, balanza),
-// aunque tenga el permiso de ver utilidad. Solo el administrador.
-function ocultarBancoSiNoEsAdmin<T extends Record<string, any>>(req: any, dato: T): T {
-  if (req.usuario!.rolBase === 'administrador') return dato;
-  const {
-    saldoBancoSistema, saldoBancoContado, balanzaTotal, balanzaAyer, balanzaEsperada, diferenciaCuadre,
-    utilidadDia, gastosDia, valorInventario, bancoEsperado, balanzaSinConteo, ...resto
-  } = dato;
-  if (resto.corteExistente) {
-    const { saldoBancoContado: _b, balanzaTotal: _t, utilidadDia: _u, valorInventario: _v, ...corte } = resto.corteExistente;
-    (resto as any).corteExistente = corte;
-  }
-  return resto as T;
-}
+// Lo que el vendedor no ve del corte (bancos, utilidad, balanza, valor del
+// inventario) lo quita Visibilidad (services/visibilidad.ts) en toda respuesta.
 
 function numeroOpcional(valor: unknown): number | null {
   if (valor === null || valor === undefined || valor === '') return null;
@@ -32,18 +19,11 @@ function numeroOpcional(valor: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function ocultarUtilidadSiNoTienePermiso<T extends Record<string, any>>(req: any, dato: T): T {
-  const puedeVer = req.usuario!.rolBase === 'administrador' || req.usuario!.permisos?.puedeVerUtilidad;
-  if (puedeVer) return dato;
-  const { utilidadDia, gastosDia, valorInventario, balanzaTotal, balanzaAyer, balanzaEsperada, diferenciaCuadre, balanzaSinConteo, ...resto } = dato;
-  return resto as T;
-}
-
 router.get('/corte', async (req, res) => {
   try {
     const fecha = req.query.fecha ? fechaLocalDesdeString(req.query.fecha as string) : new Date();
     const corte = await corteDelDia(fecha, req.usuario!);
-    res.json(ocultarBancoSiNoEsAdmin(req, ocultarUtilidadSiNoTienePermiso(req, corte)));
+    res.json(corte);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al armar el corte del dia' });
@@ -95,8 +75,7 @@ router.post('/corte/caja', async (req, res) => {
 router.get('/corte/historial', async (req, res) => {
   try {
     const cortes = await listarCortes();
-    const resultado = cortes.map((c) => ocultarBancoSiNoEsAdmin(req, ocultarUtilidadSiNoTienePermiso(req, c)));
-    res.json(resultado);
+    res.json(cortes);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al consultar el historico de cortes' });
