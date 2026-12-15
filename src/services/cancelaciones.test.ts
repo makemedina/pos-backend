@@ -12,6 +12,11 @@ describe('motivoParaPedirPin', () => {
   it('de un dia anterior: pide PIN', () => {
     expect(motivoParaPedirPin([ayerTarde], ahora, false)).toBe('dia_anterior');
   });
+  it('corte guardado con el banco pendiente cuenta como abierto: libre', () => {
+    // autorizarCancelacion pasa !!corte.completadoEn; guardado sin completar = false
+    expect(motivoParaPedirPin([hoyTemprano], ahora, false)).toBeNull();
+  });
+
   it('de hoy pero con el corte de hoy cerrado: pide PIN', () => {
     expect(motivoParaPedirPin([hoyTemprano], ahora, true)).toBe('corte_cerrado');
   });

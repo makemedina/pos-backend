@@ -85,6 +85,9 @@ corte que ya se cuadró. El servidor responde `REQUIERE_AUTORIZACION` con el
 motivo (`dia_anterior`, `corte_cerrado` o `pin_invalido`) y la pantalla
 muestra su mensaje.
 
+**Corte guardado con el banco pendiente**: cuenta como abierto (decisión del
+dueño, 2026-12-15). Solo el corte completado pide PIN para cancelar.
+
 ## Proveedores (cuentas por pagar)
 
 Las facturas de proveedores usan las mismas reglas de Cuentas que las notas
