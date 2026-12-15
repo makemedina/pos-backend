@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
 import { movimientosInventario } from './inventario.service';
 import { totalCarteraVencida } from './cartera.service';
+import { carteraTotalNegocio, gananciaDeLoVendido, cobradoDeNota } from './cuentas';
 
 type ClientePrisma = typeof prisma | Prisma.TransactionClient;
 
@@ -152,14 +153,9 @@ async function utilidadYGastosDelDia(inicioDia: Date, finDia: Date, cliente: Cli
     cliente.gasto.findMany({ where: { fecha: { gte: inicioDia, lte: finDia }, cancelado: false } }),
   ]);
 
-  const utilidadDia = ventasHoy.reduce((acc, v) => {
-    const utilidadVenta = v.items.reduce((accItem, item) => {
-      const margen =
-        (Number(item.precioUnitario) - Number(item.costoUnitarioSnapshot)) * Number(item.cantidad);
-      return accItem + margen;
-    }, 0);
-    return acc + utilidadVenta;
-  }, 0);
+  // Ganancia de lo vendido (ver cuentas.ts): margen de cada producto mas
+  // el cargo a domicilio de las notas nuevas.
+  const utilidadDia = ventasHoy.reduce((acc, v) => acc + gananciaDeLoVendido(v), 0);
 
   const gastosDia = gastosHoy.reduce((acc, g) => acc + Number(g.monto), 0);
 
@@ -281,7 +277,6 @@ export async function corteDelDia(
     depositosBancoHoy,
     cartera,
     porPagar,
-    saldosInicialesClientes,
     { utilidadDia, gastosDia },
     valorInventario,
     ventasCanceladasHoy,
@@ -338,27 +333,13 @@ export async function corteDelDia(
       include: { registradoPor: true },
       orderBy: { fecha: 'asc' },
     }),
-    prisma.venta.aggregate({
-      // OJO: no filtrar por estadoPago (antes: { in: ['pendiente','parcial'] }).
-      // Una nota puede quedar "pagada" (saldoPendiente <= 0) pero con
-      // saldoPendiente NEGATIVO si el cliente pago de mas -- ese saldo a
-      // favor es real y debe restarse de la cartera, pero filtrar por
-      // estadoPago la excluia del todo, dejando la cartera del corte
-      // sobrevaluada exactamente por ese saldo a favor.
-      //
-      // Tampoco se filtra solo por esCredito: una venta de CONTADO tambien
-      // puede quedar con saldo a favor si el cliente pago de mas (ver
-      // cartera.service.ts, NOTA_RELEVANTE_PARA_CARTERA) -- ese saldo debe
-      // contar aqui igual.
-      where: { cancelada: false, OR: [{ esCredito: true }, { saldoPendiente: { lt: 0 } }] },
-      _sum: { saldoPendiente: true },
-    }),
+    // Saldo total de todos los clientes (ver carteraTotalNegocio en cuentas.ts).
+    carteraTotalNegocio(prisma),
     prisma.compra.findMany({
       where: { estadoPago: { in: ['pendiente', 'parcial'] }, cancelada: false },
       include: { proveedor: true },
       orderBy: { fecha: 'asc' },
     }),
-    prisma.cliente.aggregate({ _sum: { saldoInicial: true } }),
     utilidadYGastosDelDia(desde, fin),
     valorInventarioActual(),
     prisma.venta.findMany({
@@ -385,10 +366,7 @@ export async function corteDelDia(
   // anterior, sin necesidad de un segundo calculo "acumulado" por separado.
 
   const totalVendido = ventasHoy.reduce((acc, v) => acc + Number(v.total), 0);
-  const totalCobrado = ventasHoy.reduce(
-    (acc, v) => acc + (Number(v.total) - Number(v.saldoPendiente)),
-    0
-  );
+  const totalCobrado = ventasHoy.reduce((acc, v) => acc + cobradoDeNota(v), 0);
   const totalComprado = comprasHoy.reduce((acc, c) => acc + Number(c.total), 0);
   const totalGastos = gastosHoy.reduce((acc, g) => acc + Number(g.monto), 0);
   const totalDepositosBanco = depositosBancoHoy.reduce((acc, d) => acc + Number(d.monto), 0);
@@ -495,8 +473,7 @@ export async function corteDelDia(
     .filter((p) => p.metodoPago === 'transferencia')
     .reduce((acc, p) => acc + Number(p.monto), 0);
 
-  const carteraPendiente =
-    Number(cartera._sum.saldoPendiente ?? 0) + Number(saldosInicialesClientes._sum.saldoInicial ?? 0);
+  const carteraPendiente = cartera;
   const cuentasPorPagar =
     porPagar.reduce((acc, c) => acc + Number(c.saldoPendiente), 0) - (await saldoAFavorProveedores());
   const facturasPendientesPorProveedor = agruparFacturasPendientes(porPagar);
@@ -739,34 +716,19 @@ export async function guardarCorteCaja(
       })()
     : hoy;
 
-  const [{ utilidadDia, gastosDia }, valorInventario, cartera, porPagar, saldosInicialesClientes] = await Promise.all([
+  const [{ utilidadDia, gastosDia }, valorInventario, cartera, porPagar] = await Promise.all([
     utilidadYGastosDelDia(desde, fin),
     valorInventarioActual(),
-    prisma.venta.aggregate({
-      // OJO: no filtrar por estadoPago (antes: { in: ['pendiente','parcial'] }).
-      // Una nota puede quedar "pagada" (saldoPendiente <= 0) pero con
-      // saldoPendiente NEGATIVO si el cliente pago de mas -- ese saldo a
-      // favor es real y debe restarse de la cartera, pero filtrar por
-      // estadoPago la excluia del todo, dejando la cartera del corte
-      // sobrevaluada exactamente por ese saldo a favor.
-      //
-      // Tampoco se filtra solo por esCredito: una venta de CONTADO tambien
-      // puede quedar con saldo a favor si el cliente pago de mas (ver
-      // cartera.service.ts, NOTA_RELEVANTE_PARA_CARTERA) -- ese saldo debe
-      // contar aqui igual.
-      where: { cancelada: false, OR: [{ esCredito: true }, { saldoPendiente: { lt: 0 } }] },
-      _sum: { saldoPendiente: true },
-    }),
+    // Saldo total de todos los clientes (ver carteraTotalNegocio en cuentas.ts).
+    carteraTotalNegocio(prisma),
     prisma.compra.findMany({
       where: { estadoPago: { in: ['pendiente', 'parcial'] }, cancelada: false },
       include: { proveedor: true },
       orderBy: { fecha: 'asc' },
     }),
-    prisma.cliente.aggregate({ _sum: { saldoInicial: true } }),
   ]);
 
-  const carteraPendiente =
-    Number(cartera._sum.saldoPendiente ?? 0) + Number(saldosInicialesClientes._sum.saldoInicial ?? 0);
+  const carteraPendiente = cartera;
   const cuentasPorPagar =
     porPagar.reduce((acc, c) => acc + Number(c.saldoPendiente), 0) - (await saldoAFavorProveedores());
   const facturasPendientesPorProveedor = agruparFacturasPendientes(porPagar);

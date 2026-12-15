@@ -1,4 +1,5 @@
 import { prisma } from '../prisma';
+import { saldoTotalDeNotas } from './cuentas';
 import { normalizarTelefono, notificarClienteNuevoAMeta } from './metaCapi.service';
 
 /**
@@ -211,15 +212,6 @@ export async function migrarSaldoInicialANotas(registradoPorId: string, fecha?: 
   return { migrados };
 }
 
-function calcularSaldoTotal(ventas: { esCredito: boolean; saldoPendiente: any }[], saldoInicial: any = 0) {
-  // Cuenta las notas a credito, y tambien las de contado que quedaron con
-  // saldo a favor (saldoPendiente negativo) por un sobrepago -- ese
-  // excedente tambien debe reflejarse en el saldo total del cliente.
-  const deVentas = ventas
-    .filter((v) => v.esCredito || Number(v.saldoPendiente) < 0)
-    .reduce((acc, v) => acc + Number(v.saldoPendiente), 0);
-  return deVentas + Number(saldoInicial);
-}
 
 /**
  * Lista TODOS los clientes (no solo los que tienen credito activo, a
@@ -273,7 +265,7 @@ export async function listarClientesConSaldo(filtro: 'todos' | 'conDeuda' | 'sin
       notas: c.notas,
       permiteVentaCredito: c.permiteVentaCredito,
       saldoInicial: Number(c.saldoInicial),
-      saldoTotal: calcularSaldoTotal(c.ventas, c.saldoInicial),
+      saldoTotal: saldoTotalDeNotas(c.ventas, c.saldoInicial),
       ultimaCompra,
       activo: !!ultimaCompra && ultimaCompra >= limiteActivo,
     };
@@ -287,7 +279,7 @@ export async function listarClientesConSaldo(filtro: 'todos' | 'conDeuda' | 'sin
 export async function obtenerClienteDetalle(clienteId: string) {
   const cliente = await prisma.cliente.findUniqueOrThrow({
     where: { id: clienteId },
-    include: { ventas: { select: { esCredito: true, saldoPendiente: true } } },
+    include: { ventas: { select: { esCredito: true, saldoPendiente: true, cancelada: true } } },
   });
 
   return {
@@ -311,7 +303,7 @@ export async function obtenerClienteDetalle(clienteId: string) {
     notas: cliente.notas,
     permiteVentaCredito: cliente.permiteVentaCredito,
     saldoInicial: Number(cliente.saldoInicial),
-    saldoTotal: calcularSaldoTotal(cliente.ventas, cliente.saldoInicial),
+    saldoTotal: saldoTotalDeNotas(cliente.ventas, cliente.saldoInicial),
     diasLlamada: cliente.diasLlamada,
   };
 }
@@ -433,9 +425,8 @@ export async function movimientosDeCliente(clienteId: string) {
     })),
   ].sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
 
-  const saldoTotal = calcularSaldoTotal(
-    ventas.map((v) => ({ esCredito: v.esCredito, saldoPendiente: v.saldoPendiente }))
-  );
+  // Sin el saldoInicial viejo (asi estaba antes de juntar las reglas en cuentas.ts).
+  const saldoTotal = saldoTotalDeNotas(ventas);
 
   return { saldoTotal, movimientos };
 }

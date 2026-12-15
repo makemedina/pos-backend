@@ -1,5 +1,6 @@
 import { prisma } from '../prisma';
 import { fechaLocalDesdeString } from '../utils/fecha';
+import { gananciaDeLoVendido, gananciaCobradaDeNota, gananciaDeUnPago, cobradoDeNota } from './cuentas';
 
 interface DashboardFilters {
   periodo?: string;
@@ -213,11 +214,7 @@ export async function obtenerDashboard(filters: DashboardFilters = {}) {
     orderBy: { fecha: 'desc' },
   });
   const pagosConUtilidad = pagosDelPeriodo.map((pago) => {
-    const utilidad = pago.asignaciones.reduce((acc, a) => {
-      const precio = Number(a.ventaItem.precioUnitario);
-      const margen = precio > 0 ? (precio - Number(a.ventaItem.costoUnitarioSnapshot)) / precio : 0;
-      return acc + Number(a.montoAsignado) * margen;
-    }, 0);
+    const utilidad = gananciaDeUnPago(pago);
     return {
       pagoId: pago.id,
       fecha: pago.fecha,
@@ -233,10 +230,7 @@ export async function obtenerDashboard(filters: DashboardFilters = {}) {
   const utilidadPorPagos = pagosConUtilidad.reduce((acc, p) => acc + p.utilidad, 0);
 
   const totalVentas = ventas.reduce((acc, venta) => acc + Number(venta.total), 0);
-  const totalCobrado = ventas.reduce(
-    (acc, venta) => acc + (Number(venta.total) - Number(venta.saldoPendiente)),
-    0
-  );
+  const totalCobrado = ventas.reduce((acc, venta) => acc + cobradoDeNota(venta), 0);
 
   // kg vendidos y las dos utilidades se calculan juntas, item por item:
   // - utilidadBruta ("en papel"): el margen completo de cada producto,
@@ -250,19 +244,9 @@ export async function obtenerDashboard(filters: DashboardFilters = {}) {
   let utilidadBruta = 0;
   let utilidadCobrada = 0;
   for (const venta of ventas) {
-    for (const item of venta.items) {
-      const cantidad = Number(item.cantidad);
-      const subtotal = cantidad * Number(item.precioUnitario);
-      const costo = cantidad * Number(item.costoUnitarioSnapshot);
-      const margenItem = subtotal - costo;
-
-      kgVendidos += cantidad;
-      utilidadBruta += margenItem;
-
-      const totalAsignado = item.pagoAsignaciones.reduce((acc, a) => acc + Number(a.montoAsignado), 0);
-      const porcentajeCobrado = subtotal > 0 ? totalAsignado / subtotal : 0;
-      utilidadCobrada += margenItem * porcentajeCobrado;
-    }
+    kgVendidos += venta.items.reduce((acc, item) => acc + Number(item.cantidad), 0);
+    utilidadBruta += gananciaDeLoVendido(venta);
+    utilidadCobrada += gananciaCobradaDeNota(venta);
   }
 
   const totalGastos = gastos.reduce((acc, gasto) => acc + Number(gasto.monto), 0);
@@ -373,18 +357,10 @@ export async function obtenerDashboard(filters: DashboardFilters = {}) {
     const dia = obtenerDia(fechaKey(venta.fecha));
     dia.facturacion += Number(venta.total);
     dia.ventasCantidad += 1;
-    dia.totalCobrado += Number(venta.total) - Number(venta.saldoPendiente);
-    for (const item of venta.items) {
-      const cantidad = Number(item.cantidad);
-      const subtotal = cantidad * Number(item.precioUnitario);
-      const costo = cantidad * Number(item.costoUnitarioSnapshot);
-      const margenItem = subtotal - costo;
-      dia.kgVendidos += cantidad;
-      dia.ganancia += margenItem;
-      const totalAsignado = item.pagoAsignaciones.reduce((acc, a) => acc + Number(a.montoAsignado), 0);
-      const porcentajeCobrado = subtotal > 0 ? totalAsignado / subtotal : 0;
-      dia.utilidadCobrada += margenItem * porcentajeCobrado;
-    }
+    dia.totalCobrado += cobradoDeNota(venta);
+    dia.kgVendidos += venta.items.reduce((acc, item) => acc + Number(item.cantidad), 0);
+    dia.ganancia += gananciaDeLoVendido(venta);
+    dia.utilidadCobrada += gananciaCobradaDeNota(venta);
     dia.ventasEfectivo += sumaPagosPorMetodo(venta.pagos, 'efectivo');
     dia.ventasTransferencia += sumaPagosPorMetodo(venta.pagos, 'transferencia');
   }
@@ -475,10 +451,7 @@ export async function obtenerDashboard(filters: DashboardFilters = {}) {
     grupo.totalVentas += Number(venta.total);
     grupo.ventasCantidad += 1;
     grupo.clientes.set(venta.cliente.nombre, (grupo.clientes.get(venta.cliente.nombre) || 0) + Number(venta.total));
-    for (const item of venta.items) {
-      const cantidad = Number(item.cantidad);
-      grupo.utilidadBruta += cantidad * Number(item.precioUnitario) - cantidad * Number(item.costoUnitarioSnapshot);
-    }
+    grupo.utilidadBruta += gananciaDeLoVendido(venta);
   }
   for (const cliente of clientesNuevos) {
     const grupo = obtenerOrigen(cliente.origen);

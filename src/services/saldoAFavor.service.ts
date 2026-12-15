@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
 import { redondearCentavos } from '../utils/dinero';
+import { estadoPagoNota } from './cuentas';
 
 export class SaldoAFavorInsuficienteError extends Error {
   constructor(disponible: number) {
@@ -22,9 +23,6 @@ export interface ConsumoSaldoAFavor {
   monto: number;
 }
 
-function estadoPagoNota(saldoPendiente: number, total: number) {
-  return saldoPendiente >= total ? 'pendiente' : saldoPendiente > 0 ? 'parcial' : 'pagada';
-}
 
 /**
  * Consume `monto` del saldo a favor de un cliente (metodoPago

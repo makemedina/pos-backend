@@ -3,6 +3,7 @@ import { prisma } from '../prisma';
 import { verificarAutorizadorPorTelefono } from './auth.service';
 import { consumirSaldoAFavor, restaurarSaldoAFavor } from './saldoAFavor.service';
 import { redondearCentavos } from '../utils/dinero';
+import { estadoPagoNota, saldoTotalCliente, repartirPago, gananciaDeLoVendido, gananciaCobradaDeNota, margenDeItem } from './cuentas';
 
 interface ItemVentaInput {
   varianteId: string;
@@ -227,9 +228,9 @@ export async function crearVentaEnTx(tx: Prisma.TransactionClient, input: CrearV
     }
   }
 
-  // El servicio a domicilio se cobra en la misma nota. Los pagos se
-  // reparten solo entre los productos (restantePorItem), asi que la parte
-  // del domicilio no cuenta como utilidad de producto.
+  // El servicio a domicilio se cobra en la misma nota y cuenta como
+  // ganancia (cargoEsUtilidad): cada pago lleva su parte proporcional del
+  // cargo (ver repartirPago en cuentas.ts).
   total = redondearCentavos(total + cargoDomicilio);
 
   const pagosValidos = (input.pagos ?? []).filter((p) => p.monto > 0);
@@ -238,8 +239,7 @@ export async function crearVentaEnTx(tx: Prisma.TransactionClient, input: CrearV
   );
 
   const saldoPendiente = redondearCentavos(total - montoPagadoAhora);
-  const estadoPago =
-    saldoPendiente <= 0 ? 'pagada' : montoPagadoAhora > 0 ? 'parcial' : 'pendiente';
+  const estadoPago = estadoPagoNota(saldoPendiente, total);
 
   // NO se recorta a 0: si el cliente pago de mas (efectivo o
   // transferencia, credito o de contado), el excedente queda como
@@ -251,6 +251,7 @@ export async function crearVentaEnTx(tx: Prisma.TransactionClient, input: CrearV
       clienteId: input.clienteId,
       total,
       cargoDomicilio,
+      cargoEsUtilidad: true,
       saldoPendiente,
       esCredito: input.esCredito,
       estadoPago,
@@ -281,41 +282,37 @@ export async function crearVentaEnTx(tx: Prisma.TransactionClient, input: CrearV
   // metodo con monto > 0, cada uno con su propio reparto proporcional
   // entre lineas (igual que un abono normal de Cartera).
   //
-  // Si el cliente pago de mas, el excedente NO se reparte entre las
-  // lineas (ya no les falta nada) -- solo se reparte hasta cubrir lo que
-  // en verdad restaba, para que calcularUtilidadVenta() nunca calcule
-  // mas del 100% cobrado por producto. restantePorItem se va
-  // descontando conforme se procesa cada metodo de pago.
+  // Cada pago se reparte entre las lineas y el cargo a domicilio segun lo
+  // que le falta a cada uno (repartirPago en cuentas.ts). Si el cliente
+  // pago de mas, el excedente no se reparte -- solo hasta cubrir lo que
+  // en verdad restaba. restantePorItem/cargoRestante se van descontando
+  // conforme se procesa cada metodo de pago.
   const restantePorItem = items.map((item) => item.subtotal);
+  let cargoRestante = cargoDomicilio;
 
   for (const pagoInput of pagosValidos) {
+    const reparto = repartirPago(
+      pagoInput.monto,
+      items.map((item, i) => ({ itemId: item.id, restante: restantePorItem[i] })),
+      cargoRestante
+    );
     const pago = await tx.pagoVenta.create({
       data: {
         ventaId: venta.id,
         monto: pagoInput.monto,
         metodoPago: pagoInput.metodoPago,
+        montoCargoDomicilio: reparto.montoCargo,
       },
     });
 
-    const totalRestante = restantePorItem.reduce((acc, r) => acc + r, 0);
-    const montoAAsignar = Math.min(pagoInput.monto, totalRestante);
-
-    if (totalRestante > 0 && montoAAsignar > 0) {
-      for (let i = 0; i < items.length; i++) {
-        if (restantePorItem[i] <= 0) continue;
-        const proporcion = restantePorItem[i] / totalRestante;
-        const montoAsignado = montoAAsignar * proporcion;
-
-        await tx.pagoAsignacion.create({
-          data: {
-            pagoId: pago.id,
-            ventaItemId: items[i].id,
-            montoAsignado,
-          },
-        });
-        restantePorItem[i] -= montoAsignado;
-      }
+    for (const a of reparto.asignaciones) {
+      await tx.pagoAsignacion.create({
+        data: { pagoId: pago.id, ventaItemId: a.itemId, montoAsignado: a.monto },
+      });
+      const i = items.findIndex((item) => item.id === a.itemId);
+      restantePorItem[i] -= a.monto;
     }
+    cargoRestante -= reparto.montoCargo;
 
     // El saldo bancario o en efectivo sube solo, segun el metodo de pago.
     // "saldo_favor" no es dinero nuevo: se descuenta del saldo a favor
@@ -341,24 +338,10 @@ export async function crearVentaEnTx(tx: Prisma.TransactionClient, input: CrearV
     }
   }
 
-  // El recibo necesita mostrar el saldo total actualizado del cliente
-  // (sumando todas sus notas a credito, incluida esta si aplica -- y
-  // tambien cualquier saldo a favor por sobrepago en ventas de contado).
-  const [ventasCliente, cliente] = await Promise.all([
-    tx.venta.aggregate({
-      where: {
-        clienteId: input.clienteId,
-        cancelada: false,
-        OR: [{ esCredito: true }, { saldoPendiente: { lt: 0 } }],
-      },
-      _sum: { saldoPendiente: true },
-    }),
-    tx.cliente.findUniqueOrThrow({ where: { id: input.clienteId } }),
-  ]);
-  const saldoTotalCliente =
-    Number(ventasCliente._sum.saldoPendiente ?? 0) + Number(cliente.saldoInicial);
+  // El recibo muestra el saldo total actualizado del cliente.
+  const saldoTotalClienteActual = await saldoTotalCliente(tx, input.clienteId);
 
-  return { venta, items, saldoTotalCliente: saldoTotalCliente as number | null };
+  return { venta, items, saldoTotalCliente: saldoTotalClienteActual as number | null };
 }
 
 /**
@@ -369,52 +352,33 @@ export async function crearVentaEnTx(tx: Prisma.TransactionClient, input: CrearV
  *   aplicar el % del total de la nota).
  */
 export async function calcularUtilidadVenta(ventaId: string) {
-  const items = await prisma.ventaItem.findMany({
-    where: { ventaId },
+  const venta = await prisma.venta.findUniqueOrThrow({
+    where: { id: ventaId },
     include: {
-      pagoAsignaciones: true,
-      lote: { include: { variante: { include: { producto: true } } } },
+      pagos: true,
+      items: {
+        include: {
+          pagoAsignaciones: true,
+          lote: { include: { variante: { include: { producto: true } } } },
+        },
+      },
     },
   });
 
-  let utilidadDevengada = 0;
-  let utilidadCobrada = 0;
-  const itemsDetalle: {
-    producto: string;
-    marca: string;
-    cantidad: number;
-    precioUnitario: number;
-    costoUnitario: number;
-    utilidad: number;
-  }[] = [];
+  const items = venta.items.map((item) => ({
+    producto: item.lote.variante.producto.nombre,
+    marca: item.lote.variante.marca,
+    cantidad: Number(item.cantidad),
+    precioUnitario: Number(item.precioUnitario),
+    costoUnitario: Number(item.costoUnitarioSnapshot),
+    utilidad: margenDeItem(item),
+  }));
 
-  for (const item of items) {
-    const cantidad = Number(item.cantidad);
-    const precioUnitario = Number(item.precioUnitario);
-    const costoUnitario = Number(item.costoUnitarioSnapshot);
-    const subtotal = cantidad * precioUnitario;
-    const margenItem = (precioUnitario - costoUnitario) * cantidad;
-
-    const totalAsignado = item.pagoAsignaciones.reduce(
-      (acc, a) => acc + Number(a.montoAsignado),
-      0
-    );
-    const porcentajeCobrado = subtotal > 0 ? totalAsignado / subtotal : 0;
-
-    utilidadDevengada += margenItem;
-    utilidadCobrada += margenItem * porcentajeCobrado;
-
-    itemsDetalle.push({
-      producto: item.lote.variante.producto.nombre,
-      marca: item.lote.variante.marca,
-      cantidad,
-      precioUnitario,
-      costoUnitario,
-      utilidad: margenItem,
-    });
-  }
-
-  return { utilidadDevengada, utilidadCobrada, items: itemsDetalle };
+  return {
+    utilidadDevengada: gananciaDeLoVendido(venta),
+    utilidadCobrada: gananciaCobradaDeNota(venta),
+    items,
+  };
 }
 
 export class VentaYaCanceladaError extends Error {

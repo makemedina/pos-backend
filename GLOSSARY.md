@@ -1,0 +1,54 @@
+# Glosario de Mr Carnes POS
+
+Palabras del negocio y qué significan exactamente en el sistema. Las reglas
+de dinero de clientes viven en un solo módulo: `src/services/cuentas.ts`.
+Si una regla cambia, cambia ahí.
+
+## Dinero de clientes
+
+**Nota**: una venta (`Venta`). Puede ser de contado o a crédito.
+
+**Saldo pendiente de una nota**: lo que falta por pagar de esa nota.
+Si es negativo, el cliente pagó de más y ese excedente es **saldo a favor**.
+
+**Saldo a favor**: dinero que el cliente pagó de más (saldo pendiente
+negativo en alguna nota). Se resta de lo que debe y puede usarse como
+forma de pago en otra nota.
+
+**Nota que cuenta para el saldo**: nota no cancelada que es a crédito, o
+que es de contado pero quedó con saldo a favor.
+
+**Saldo total del cliente**: todo lo que debe el cliente: la suma del
+saldo pendiente de sus notas que cuentan para el saldo (incluye la cartera
+vencida y el saldo a favor, que resta) más su saldo inicial viejo.
+Es el que se ve en Clientes, en el recibo de la venta y en la balanza del corte.
+
+**Cartera vencida**: notas a crédito de más de 1 año, notas sin productos
+(saldos heredados de antes del sistema) y el saldo inicial viejo del
+cliente. Se siguen cobrando, pero se ven aparte.
+
+**Cartera vigente**: lo que se ve en Cartera: el saldo total sin la
+cartera vencida.
+
+**Estado de pago de una nota**: `pagada` si ya no debe nada (saldo ≤ 0),
+`pendiente` si no ha pagado nada, `parcial` si pagó una parte.
+
+**Cobrado**: lo que ya se pagó de una nota: total − saldo pendiente.
+
+## Ganancia (utilidad)
+
+**Ganancia de lo vendido**: por cada producto vendido, (precio − costo) ×
+cantidad, más el cargo a domicilio completo. Se cuenta el día de la venta,
+aunque sea a crédito. La usa el corte del día.
+
+**Ganancia de lo cobrado**: la parte de ganancia que trae cada pago: por
+cada peso asignado a un producto, su margen (precio − costo) / precio, más
+la parte del pago que cubre el cargo a domicilio. Se cuenta el día del
+pago. La usa el dashboard.
+
+Las dos son la misma ganancia vista en días distintos; nunca se suman entre sí.
+
+**Cargo a domicilio**: lo que se cobra por llevar el pedido. Cuenta
+completo como ganancia (el costo del envío va en Gastos). Cada pago de una
+nota lleva su parte proporcional del cargo (desde el 2026-12-15; los pagos
+anteriores no la tienen).

@@ -1,6 +1,7 @@
 import { prisma } from '../prisma';
 import { fechaLocalDesdeString } from '../utils/fecha';
 import { correccionesDe } from './correcciones.service';
+import { margenDeItem, gananciaDeLoVendido, gananciaCobradaDeNota } from './cuentas';
 
 interface FiltrosHistorial {
   periodo?: string; // dia | semana | mes | anio | rango
@@ -157,6 +158,7 @@ export async function listarHistorialVentas(filtros: FiltrosHistorial, usuario: 
       items: {
         include: {
           lote: { include: { variante: { include: { producto: true } } } },
+          pagoAsignaciones: true,
         },
       },
     },
@@ -178,6 +180,9 @@ export async function listarHistorialVentas(filtros: FiltrosHistorial, usuario: 
     cliente: { id: v.cliente.id, nombre: v.cliente.nombre, telefono: v.cliente.telefono },
     vendedor: { id: v.vendedor.id, nombre: v.vendedor.nombre },
     metodosPago: [...new Set(v.pagos.map((p) => p.metodoPago))],
+    // Ganancia de lo vendido y la parte ya cobrada de la nota (ver
+    // cuentas.ts) -- el dashboard las usa tal cual, sin recalcular.
+    ...(puedeVerUtilidad ? { utilidad: gananciaDeLoVendido(v), utilidadCobrada: gananciaCobradaDeNota(v) } : {}),
     items: v.items.map((i) => {
       const cantidad = Number(i.cantidad);
       const precioUnitario = Number(i.precioUnitario);
@@ -194,7 +199,7 @@ export async function listarHistorialVentas(filtros: FiltrosHistorial, usuario: 
         ...(puedeVerUtilidad
           ? {
               costoUnitario,
-              utilidad: (precioUnitario - costoUnitario) * cantidad,
+              utilidad: margenDeItem(i),
             }
           : {}),
       };

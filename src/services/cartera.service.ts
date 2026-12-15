@@ -4,6 +4,21 @@ import { prisma } from '../prisma';
 import { verificarAutorizadorPorTelefono } from './auth.service';
 import { consumirSaldoAFavor, restaurarSaldoAFavor } from './saldoAFavor.service';
 import { redondearCentavos } from '../utils/dinero';
+import {
+  WHERE_NOTA_CUENTA_PARA_SALDO,
+  whereNotaVencida,
+  calificaComoVencida,
+  esNotaVencida,
+  saldoTotalCliente as calcularSaldoTotalCliente,
+  estadoPagoNota,
+  repartirPago,
+  restanteDeItem,
+  cargoPendiente,
+} from './cuentas';
+
+// Las reglas de cartera vencida viven en cuentas.ts; se re-exportan aqui
+// porque otros modulos ya las importaban de cartera.
+export { DIAS_CARTERA_VENCIDA, whereNotaVencida, esNotaVencida } from './cuentas';
 import { subirImagenR2, descargarImagenR2 } from './imagenesR2.service';
 
 const PREFIJO_COMPROBANTES_PAGO = 'comprobantes-pagos/';
@@ -75,49 +90,6 @@ function esMismoDia(fecha: Date, referencia: Date) {
   );
 }
 
-// Una nota cuenta para Cartera si es a credito, O si es de contado pero
-// el cliente pago de mas y quedo con saldo a favor (saldoPendiente
-// negativo) -- ese excedente tambien debe verse y restarse del resto de
-// su cartera, aunque la venta en si nunca fue "a credito".
-const NOTA_RELEVANTE_PARA_CARTERA = { OR: [{ esCredito: true }, { saldoPendiente: { lt: 0 } }] };
-
-/**
- * Cartera vencida: notas a credito con saldo que ya se dan por dificiles
- * de cobrar. Se siguen cobrando (desde "Cartera vencida") y siguen
- * contando en el saldo del cliente y en la balanza del corte, pero salen
- * de Cartera y de Notas antiguas. Una nota es vencida si:
- *  - tiene mas de DIAS_CARTERA_VENCIDA dias, o
- *  - no tiene productos: es la carga del saldo heredado de antes del
- *    sistema (ver cargarSaldosIniciales), que por decision del negocio
- *    se toma como vencida aunque su fecha sea reciente.
- * El saldoInicial viejo del cliente (mecanismo anterior) tambien cuenta
- * como vencido.
- */
-export const DIAS_CARTERA_VENCIDA = 365;
-
-function fechaCorteVencida() {
-  return new Date(Date.now() - DIAS_CARTERA_VENCIDA * 24 * 60 * 60 * 1000);
-}
-
-export function whereNotaVencida(): Prisma.VentaWhereInput {
-  return {
-    cancelada: false,
-    esCredito: true,
-    saldoPendiente: { gt: 0 },
-    fueraDeVencida: false,
-    OR: [{ fecha: { lt: fechaCorteVencida() } }, { items: { none: {} } }],
-  };
-}
-
-/** Si la nota caeria en cartera vencida por su fecha o por ser saldo heredado (sin ver si se saco a mano). */
-function calificaComoVencida(n: { esCredito: boolean; saldoPendiente: unknown; fecha: Date; cantidadItems: number }) {
-  return n.esCredito && Number(n.saldoPendiente) > 0 && (n.fecha < fechaCorteVencida() || n.cantidadItems === 0);
-}
-
-export function esNotaVencida(n: { esCredito: boolean; saldoPendiente: unknown; fecha: Date; cantidadItems: number; fueraDeVencida: boolean }) {
-  return !n.fueraDeVencida && calificaComoVencida(n);
-}
-
 /**
  * Saca una nota de cartera vencida a mano (vencida=false) o la regresa
  * (vencida=true). Solo aplica a notas que calificarian como vencidas.
@@ -171,7 +143,7 @@ export async function resumenCarteraVencida() {
  */
 export async function resumenCarteraClientes() {
   // Sin la cartera vencida (ni el saldoInicial viejo): esa se ve aparte.
-  const notaVigente: Prisma.VentaWhereInput = { cancelada: false, ...NOTA_RELEVANTE_PARA_CARTERA, NOT: whereNotaVencida() };
+  const notaVigente: Prisma.VentaWhereInput = { ...WHERE_NOTA_CUENTA_PARA_SALDO, NOT: whereNotaVencida() };
   const clientes = await prisma.cliente.findMany({
     where: { ventas: { some: notaVigente } },
     include: {
@@ -234,8 +206,7 @@ export async function notasClienteCredito(clienteId: string, incluirPagadas: boo
   const notas = await prisma.venta.findMany({
     where: {
       clienteId,
-      cancelada: false,
-      ...NOTA_RELEVANTE_PARA_CARTERA,
+      ...WHERE_NOTA_CUENTA_PARA_SALDO,
       // "not: 0" en vez de "gt: 0" porque un saldo negativo (a favor del
       // cliente por una venta de contado pagada de mas) tambien cuenta
       // como "con saldo pendiente de mostrar", no solo lo que debe.
@@ -428,7 +399,7 @@ async function revertirPagoVenta(
 ): Promise<{ nuevoSaldo: number } | null> {
   const marcado = await tx.pagoVenta.updateMany({
     where: { id: pagoActual.id, cancelado: false },
-    data: { cancelado: true, canceladoEn: new Date(), canceladoPorId: solicitadoPorId, autorizadoPorId },
+    data: { cancelado: true, canceladoEn: new Date(), canceladoPorId: solicitadoPorId, autorizadoPorId, montoCargoDomicilio: 0 },
   });
   if (marcado.count === 0) return null;
 
@@ -449,7 +420,7 @@ async function revertirPagoVenta(
     where: { id: pagoActual.ventaId },
     data: {
       saldoPendiente: nuevoSaldo,
-      estadoPago: nuevoSaldo >= total ? 'pendiente' : nuevoSaldo > 0 ? 'parcial' : 'pagada',
+      estadoPago: estadoPagoNota(nuevoSaldo, total),
     },
   });
 
@@ -571,7 +542,7 @@ async function aplicarPagoVenta(
 
   const venta = await tx.venta.findUniqueOrThrow({
     where: { id: ventaId },
-    include: { items: { include: { pagoAsignaciones: true } } },
+    include: { items: { include: { pagoAsignaciones: true } }, pagos: true },
   });
 
   if (clienteIdEsperado && venta.clienteId !== clienteIdEsperado) {
@@ -585,38 +556,24 @@ async function aplicarPagoVenta(
   // esto es dinero ENTRANDO (increment), asi que esa regla no aplica aqui.
   const saldoActual = Number(venta.saldoPendiente);
 
-  const restantePorItem = venta.items.map((item) => {
-    const subtotal = Number(item.cantidad) * Number(item.precioUnitario);
-    const asignado = item.pagoAsignaciones.reduce((acc, a) => acc + Number(a.montoAsignado), 0);
-    return { itemId: item.id, restante: Math.max(subtotal - asignado, 0) };
-  });
-
-  const totalRestante = restantePorItem.reduce((acc, i) => acc + i.restante, 0);
+  // Reparte el pago entre los renglones y el cargo a domicilio,
+  // proporcional a lo que le falta a cada uno (ver repartirPago en
+  // cuentas.ts). Si el cliente paga de mas, el excedente no se reparte:
+  // queda reflejado nada mas en el saldoPendiente negativo de la nota.
+  const reparto = repartirPago(
+    monto,
+    venta.items.map((item) => ({ itemId: item.id, restante: restanteDeItem(item) })),
+    cargoPendiente(venta, venta.pagos)
+  );
 
   const pago = await tx.pagoVenta.create({
-    data: { ventaId, monto, metodoPago, registradoPorId, grupoPagoId, fotoComprobanteKey },
+    data: { ventaId, monto, metodoPago, registradoPorId, grupoPagoId, fotoComprobanteKey, montoCargoDomicilio: reparto.montoCargo },
   });
 
-  // Si el cliente paga de mas, el excedente no se reparte entre las
-  // lineas (ya no les falta nada) -- solo se reparte hasta cubrir lo que
-  // en verdad restaba, para que calcularUtilidadVenta() nunca calcule mas
-  // del 100% cobrado por producto. El excedente queda reflejado nada mas
-  // en el saldoPendiente negativo de la nota.
-  const montoAAsignar = Math.min(monto, totalRestante);
-  if (totalRestante > 0 && montoAAsignar > 0) {
-    for (const item of restantePorItem) {
-      if (item.restante <= 0) continue;
-      const proporcion = item.restante / totalRestante;
-      const montoAsignado = montoAAsignar * proporcion;
-
-      await tx.pagoAsignacion.create({
-        data: {
-          pagoId: pago.id,
-          ventaItemId: item.itemId,
-          montoAsignado,
-        },
-      });
-    }
+  for (const a of reparto.asignaciones) {
+    await tx.pagoAsignacion.create({
+      data: { pagoId: pago.id, ventaItemId: a.itemId, montoAsignado: a.monto },
+    });
   }
 
   const nuevoSaldo = redondearCentavos(saldoActual - monto);
@@ -625,7 +582,7 @@ async function aplicarPagoVenta(
     where: { id: ventaId },
     data: {
       saldoPendiente: nuevoSaldo,
-      estadoPago: nuevoSaldo <= 0 ? 'pagada' : 'parcial',
+      estadoPago: estadoPagoNota(nuevoSaldo, Number(venta.total)),
     },
   });
 
@@ -652,17 +609,6 @@ async function aplicarPagoVenta(
   }
 
   return { pago, venta, saldoNotaRestante: nuevoSaldo };
-}
-
-async function calcularSaldoTotalCliente(tx: Prisma.TransactionClient, clienteId: string) {
-  const [ventasCliente, cliente] = await Promise.all([
-    tx.venta.aggregate({
-      where: { clienteId, cancelada: false, ...NOTA_RELEVANTE_PARA_CARTERA },
-      _sum: { saldoPendiente: true },
-    }),
-    tx.cliente.findUniqueOrThrow({ where: { id: clienteId } }),
-  ]);
-  return Number(ventasCliente._sum.saldoPendiente ?? 0) + Number(cliente.saldoInicial);
 }
 
 export interface PagoParcial {
