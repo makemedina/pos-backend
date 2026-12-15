@@ -233,3 +233,39 @@ export function repartirPago(
     montoCargo: redondearCentavos(aRepartir * (cargo / totalRestante)),
   };
 }
+
+// ---------- Proveedores (cuentas por pagar) ----------
+// Lo que le debes a un proveedor usa las mismas reglas que lo que te debe
+// un cliente: una factura esta pagada/parcial/pendiente con estadoPagoNota.
+
+/**
+ * Saldo a favor de un proveedor segun sus pagos: lo que se le pago de mas
+ * (excedenteAFavor) menos lo que ya se uso para pagar otras facturas
+ * (pagos con metodo saldo_favor). Los pagos cancelados no cuentan. Debe
+ * ser igual a Proveedor.saldoAFavor, que se guarda para no recalcularlo.
+ */
+export function saldoAFavorDePagosProveedor(
+  pagos: { monto: unknown; metodoPago: string; excedenteAFavor: unknown; cancelado: boolean }[]
+) {
+  let saldo = 0;
+  for (const p of pagos) {
+    if (p.cancelado) continue;
+    saldo += Number(p.excedenteAFavor);
+    if (p.metodoPago === 'saldo_favor') saldo -= Number(p.monto);
+  }
+  return redondearCentavos(saldo);
+}
+
+/**
+ * Reparte el saldo a favor disponible entre las facturas que se van a
+ * pagar, en orden: cada una se cubre primero con saldo a favor (hasta donde
+ * alcance) y el resto con dinero.
+ */
+export function repartirSaldoAFavor(disponible: number, asignaciones: { compraId: string; monto: number }[]) {
+  let restante = disponible;
+  return asignaciones.map((a) => {
+    const deFavor = redondearCentavos(Math.min(restante, a.monto));
+    restante = redondearCentavos(restante - deFavor);
+    return { compraId: a.compraId, deFavor, enDinero: redondearCentavos(a.monto - deFavor) };
+  });
+}

@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
-import { verificarAutorizadorPorTelefono } from './auth.service';
+import { autorizarCancelacion } from './cancelaciones';
 import { consumirSaldoAFavor, restaurarSaldoAFavor } from './saldoAFavor.service';
 import { redondearCentavos } from '../utils/dinero';
 import {
@@ -74,20 +74,6 @@ export class PagoYaCanceladoError extends Error {
   constructor() {
     super('Este pago ya estaba cancelado.');
   }
-}
-
-export class AutorizacionCancelacionPagoInvalidaError extends Error {
-  constructor() {
-    super('Cancelar un pago de un dia anterior necesita autorizacion por telefono y PIN.');
-  }
-}
-
-function esMismoDia(fecha: Date, referencia: Date) {
-  return (
-    fecha.getFullYear() === referencia.getFullYear() &&
-    fecha.getMonth() === referencia.getMonth() &&
-    fecha.getDate() === referencia.getDate()
-  );
 }
 
 /**
@@ -358,12 +344,7 @@ export async function cancelarGrupoPago(
     throw new PagoYaCanceladoError();
   }
 
-  let autorizadoPorId: string | null = null;
-  if (pagosActivos.some((p) => !esMismoDia(p.fecha, new Date()))) {
-    if (!autorizacion) throw new AutorizacionCancelacionPagoInvalidaError();
-    autorizadoPorId = await verificarAutorizadorPorTelefono(autorizacion.telefono, autorizacion.pin);
-    if (!autorizadoPorId) throw new AutorizacionCancelacionPagoInvalidaError();
-  }
+  const autorizadoPorId = await autorizarCancelacion(pagosActivos.map((p) => p.fecha), autorizacion);
 
   return prisma.$transaction(async (tx) => {
     let cancelados = 0;
@@ -792,12 +773,7 @@ export async function cancelarPagoVenta(
     throw new PagoYaCanceladoError();
   }
 
-  let autorizadoPorId: string | null = null;
-  if (!esMismoDia(pagoActual.fecha, new Date())) {
-    if (!autorizacion) throw new AutorizacionCancelacionPagoInvalidaError();
-    autorizadoPorId = await verificarAutorizadorPorTelefono(autorizacion.telefono, autorizacion.pin);
-    if (!autorizadoPorId) throw new AutorizacionCancelacionPagoInvalidaError();
-  }
+  const autorizadoPorId = await autorizarCancelacion([pagoActual.fecha], autorizacion);
 
   return prisma.$transaction(async (tx) => {
     const revertido = await revertirPagoVenta(tx, pagoActual, solicitadoPorId, autorizadoPorId);

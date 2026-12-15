@@ -1,6 +1,7 @@
 // Gastos y automoviles.
 // Se monta en routes/index.ts (despues de pedir sesion, salvo entrada.ts).
 import { Router } from 'express';
+import { CancelacionRequiereAutorizacionError } from '../services/cancelaciones';
 import { fechaLocalDesdeString } from '../utils/fecha';
 import {
   crearCategoriaGasto,
@@ -16,7 +17,6 @@ import {
   listarGastos,
   cancelarGasto,
   GastoYaCanceladoError,
-  AutorizacionCancelacionGastoInvalidaError,
   subirFotoComprobanteGasto,
   descargarFotoComprobanteGasto,
   obtenerGastoPorId,
@@ -284,8 +284,8 @@ router.post('/gastos/:id/cancelar', async (req, res) => {
     if (err instanceof GastoYaCanceladoError) {
       return res.status(409).json({ error: err.message, code: 'GASTO_YA_CANCELADO' });
     }
-    if (err instanceof AutorizacionCancelacionGastoInvalidaError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION' });
+    if (err instanceof CancelacionRequiereAutorizacionError) {
+      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION', motivo: err.motivo });
     }
     console.error(err);
     res.status(500).json({ error: 'Error al cancelar el gasto' });

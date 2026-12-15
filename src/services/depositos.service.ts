@@ -1,5 +1,5 @@
 import { prisma } from '../prisma';
-import { verificarAutorizadorPorTelefono } from './auth.service';
+import { autorizarCancelacion } from './cancelaciones';
 import { subirImagenR2, descargarImagenR2 } from './imagenesR2.service';
 
 const PREFIJO_COMPROBANTES_DEPOSITO = 'comprobantes-depositos/';
@@ -18,20 +18,6 @@ export class DepositoYaCanceladoError extends Error {
   constructor() {
     super('Este depósito ya estaba cancelado.');
   }
-}
-
-export class AutorizacionCancelacionDepositoInvalidaError extends Error {
-  constructor() {
-    super('Cancelar un depósito de un dia anterior necesita autorizacion por telefono y PIN.');
-  }
-}
-
-function esMismoDia(fecha: Date, referencia: Date) {
-  return (
-    fecha.getFullYear() === referencia.getFullYear() &&
-    fecha.getMonth() === referencia.getMonth() &&
-    fecha.getDate() === referencia.getDate()
-  );
 }
 
 /**
@@ -125,12 +111,7 @@ export async function cancelarDeposito(
     throw new DepositoYaCanceladoError();
   }
 
-  let autorizadoPorId: string | null = null;
-  if (!esMismoDia(depositoActual.fecha, new Date())) {
-    if (!autorizacion) throw new AutorizacionCancelacionDepositoInvalidaError();
-    autorizadoPorId = await verificarAutorizadorPorTelefono(autorizacion.telefono, autorizacion.pin);
-    if (!autorizadoPorId) throw new AutorizacionCancelacionDepositoInvalidaError();
-  }
+  const autorizadoPorId = await autorizarCancelacion([depositoActual.fecha], autorizacion);
 
   return prisma.$transaction(async (tx) => {
     // Se marca como cancelado PRIMERO, solo si todavia no lo estaba: si

@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
+import { autorizarCancelacion } from './cancelaciones';
 import { verificarAutorizadorPorTelefono } from './auth.service';
 import { consumirSaldoAFavor, restaurarSaldoAFavor } from './saldoAFavor.service';
 import { redondearCentavos } from '../utils/dinero';
@@ -387,20 +388,6 @@ export class VentaYaCanceladaError extends Error {
   }
 }
 
-export class AutorizacionCancelacionInvalidaError extends Error {
-  constructor() {
-    super('Cancelar una venta de un dia anterior necesita autorizacion por telefono y PIN.');
-  }
-}
-
-function esMismoDia(fecha: Date, referencia: Date) {
-  return (
-    fecha.getFullYear() === referencia.getFullYear() &&
-    fecha.getMonth() === referencia.getMonth() &&
-    fecha.getDate() === referencia.getDate()
-  );
-}
-
 /**
  * Cancela una venta: regresa la cantidad de cada linea al lote de donde
  * salio (FIFO inverso), pone el saldo pendiente en cero (ya no se debe
@@ -424,12 +411,7 @@ export async function cancelarVenta(
     throw new VentaYaCanceladaError();
   }
 
-  let autorizadaPorId: string | null = null;
-  if (!esMismoDia(ventaActual.fecha, new Date())) {
-    if (!autorizacion) throw new AutorizacionCancelacionInvalidaError();
-    autorizadaPorId = await verificarAutorizadorPorTelefono(autorizacion.telefono, autorizacion.pin);
-    if (!autorizadaPorId) throw new AutorizacionCancelacionInvalidaError();
-  }
+  const autorizadaPorId = await autorizarCancelacion([ventaActual.fecha], autorizacion);
 
   return prisma.$transaction(async (tx) => {
     // Se marca como cancelada PRIMERO, solo si todavia no lo estaba. El

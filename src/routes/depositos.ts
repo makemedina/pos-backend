@@ -1,9 +1,10 @@
 // Depositos a banco (traspaso de efectivo a banco).
 // Se monta en routes/index.ts (despues de pedir sesion, salvo entrada.ts).
 import { Router } from 'express';
+import { CancelacionRequiereAutorizacionError } from '../services/cancelaciones';
 import { TipoFotoInvalidoError } from '../services/imagenesR2.service';
 
-import { registrarDeposito,listarDepositos,cancelarDeposito,obtenerDepositoPorId,puedeVerDeposito,subirFotoComprobanteDeposito,descargarFotoComprobanteDeposito,MontoDepositoInvalidoError,DepositoYaCanceladoError,AutorizacionCancelacionDepositoInvalidaError } from '../services/depositos.service';
+import { registrarDeposito,listarDepositos,cancelarDeposito,obtenerDepositoPorId,puedeVerDeposito,subirFotoComprobanteDeposito,descargarFotoComprobanteDeposito,MontoDepositoInvalidoError,DepositoYaCanceladoError } from '../services/depositos.service';
 import { BackupNoConfiguradoError } from '../services/backup.service';
 import { subidaComprobante } from './comun';
 
@@ -87,8 +88,8 @@ router.post('/depositos/:id/cancelar', async (req, res) => {
     if (err instanceof DepositoYaCanceladoError) {
       return res.status(409).json({ error: err.message, code: 'DEPOSITO_YA_CANCELADO' });
     }
-    if (err instanceof AutorizacionCancelacionDepositoInvalidaError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION' });
+    if (err instanceof CancelacionRequiereAutorizacionError) {
+      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION', motivo: err.motivo });
     }
     console.error(err);
     res.status(500).json({ error: 'Error al cancelar el deposito' });

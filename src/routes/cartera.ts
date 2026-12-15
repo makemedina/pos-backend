@@ -1,6 +1,7 @@
 // Cartera: cobranza y pagos de clientes.
 // Se monta en routes/index.ts (despues de pedir sesion, salvo entrada.ts).
 import { Router } from 'express';
+import { CancelacionRequiereAutorizacionError } from '../services/cancelaciones';
 import { SaldoAFavorInsuficienteError } from '../services/saldoAFavor.service';
 import {
   resumenCarteraClientes,
@@ -23,7 +24,6 @@ import {
   descargarFotoComprobantePago,
   MontoPagoInvalidoError,
   PagoYaCanceladoError,
-  AutorizacionCancelacionPagoInvalidaError,
   ComprobantePagoNoEncontradoError,
   ComprobantePagoRequeridoError,
 } from '../services/cartera.service';
@@ -208,8 +208,8 @@ router.post('/cartera/grupos-pago/:grupoKey/cancelar', requierePermiso('puedeReg
     if (err instanceof PagoYaCanceladoError) {
       return res.status(409).json({ error: err.message, code: 'PAGO_YA_CANCELADO' });
     }
-    if (err instanceof AutorizacionCancelacionPagoInvalidaError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION' });
+    if (err instanceof CancelacionRequiereAutorizacionError) {
+      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION', motivo: err.motivo });
     }
     console.error(err);
     res.status(500).json({ error: 'Error al cancelar el pago' });
@@ -364,8 +364,8 @@ router.post('/ventas/:ventaId/pagos/:pagoId/cancelar', requierePermiso('puedeReg
     if (err instanceof PagoYaCanceladoError) {
       return res.status(409).json({ error: err.message, code: 'PAGO_YA_CANCELADO' });
     }
-    if (err instanceof AutorizacionCancelacionPagoInvalidaError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION' });
+    if (err instanceof CancelacionRequiereAutorizacionError) {
+      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION', motivo: err.motivo });
     }
     console.error(err);
     res.status(500).json({ error: 'Error al cancelar el pago' });

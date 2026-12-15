@@ -1,10 +1,11 @@
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
-import { verificarAutorizadorPorTelefono } from './auth.service';
+import { autorizarCancelacion, esMismoDia } from './cancelaciones';
 import { verificarSaldoBancoSuficiente } from './configuracion.service';
 import { fechaLocalDesdeString } from '../utils/fecha';
 import { redondearCentavos } from '../utils/dinero';
+import { estadoPagoNota, repartirSaldoAFavor } from './cuentas';
 import { subirImagenR2, descargarImagenR2 } from './imagenesR2.service';
 import { correccionesDe } from './correcciones.service';
 
@@ -69,8 +70,7 @@ export async function crearCompra(input: CrearCompraInput) {
         fotoFacturaKey: input.fotoFacturaKey,
         total,
         saldoPendiente,
-        estadoPago:
-          saldoPendiente <= 0 ? 'pagada' : pagoInicial > 0 ? 'parcial' : 'pendiente',
+        estadoPago: estadoPagoNota(saldoPendiente, total),
       },
     });
 
@@ -157,7 +157,7 @@ export async function crearCompra(input: CrearCompraInput) {
         const nuevoSaldo = redondearCentavos(saldoPendiente - aAplicar);
         return tx.compra.update({
           where: { id: compra.id },
-          data: { saldoPendiente: nuevoSaldo, estadoPago: nuevoSaldo <= 0 ? 'pagada' : 'parcial' },
+          data: { saldoPendiente: nuevoSaldo, estadoPago: estadoPagoNota(nuevoSaldo, total) },
         });
       }
     }
@@ -318,7 +318,7 @@ async function aplicarPagoCompra(
     where: { id: compraId },
     data: {
       saldoPendiente: nuevoSaldo,
-      estadoPago: nuevoSaldo <= 0 ? 'pagada' : 'parcial',
+      estadoPago: estadoPagoNota(nuevoSaldo, Number(compra.total)),
     },
   });
 
@@ -387,11 +387,7 @@ export async function registrarPagoMultiCompra(
       favorDisponible = Number(proveedor.saldoAFavor);
     }
 
-    const partes = asignacionesValidas.map((a) => {
-      const deFavor = redondearCentavos(Math.min(favorDisponible, a.monto));
-      favorDisponible = redondearCentavos(favorDisponible - deFavor);
-      return { compraId: a.compraId, deFavor, enDinero: redondearCentavos(a.monto - deFavor) };
-    });
+    const partes = repartirSaldoAFavor(favorDisponible, asignacionesValidas);
 
     if (montoEntregado !== undefined && metodoPago !== 'saldo_favor') {
       const totalEnDinero = partes.reduce((acc, p) => acc + p.enDinero, 0);
@@ -482,12 +478,6 @@ export class PagoCompraYaCanceladoError extends Error {
   }
 }
 
-export class AutorizacionCancelacionPagoCompraInvalidaError extends Error {
-  constructor() {
-    super('Cancelar un pago de un dia anterior necesita autorizacion por telefono y PIN.');
-  }
-}
-
 /**
  * Cancela un abono ya registrado a una factura de proveedor (por
  * ejemplo, si se capturo con el metodo de pago equivocado -- efectivo en
@@ -515,12 +505,7 @@ export async function cancelarPagoCompra(
     throw new PagoCompraYaCanceladoError();
   }
 
-  let autorizadoPorId: string | null = null;
-  if (!esMismoDia(pagoActual.fecha, new Date())) {
-    if (!autorizacion) throw new AutorizacionCancelacionPagoCompraInvalidaError();
-    autorizadoPorId = await verificarAutorizadorPorTelefono(autorizacion.telefono, autorizacion.pin);
-    if (!autorizadoPorId) throw new AutorizacionCancelacionPagoCompraInvalidaError();
-  }
+  const autorizadoPorId = await autorizarCancelacion([pagoActual.fecha], autorizacion);
 
   return prisma.$transaction(async (tx) => {
     if (!(await revertirPagoCompra(tx, pagoActual, solicitadoPorId, autorizadoPorId))) {
@@ -571,7 +556,7 @@ async function revertirPagoCompra(
     where: { id: pagoActual.compraId },
     data: {
       saldoPendiente: nuevoSaldo,
-      estadoPago: nuevoSaldo >= total ? 'pendiente' : nuevoSaldo > 0 ? 'parcial' : 'pagada',
+      estadoPago: estadoPagoNota(nuevoSaldo, total),
     },
   });
 
@@ -687,12 +672,7 @@ export async function cancelarGrupoPagoCompra(
     throw new PagoCompraYaCanceladoError();
   }
 
-  let autorizadoPorId: string | null = null;
-  if (pagosActivos.some((p) => !esMismoDia(p.fecha, new Date()))) {
-    if (!autorizacion) throw new AutorizacionCancelacionPagoCompraInvalidaError();
-    autorizadoPorId = await verificarAutorizadorPorTelefono(autorizacion.telefono, autorizacion.pin);
-    if (!autorizadoPorId) throw new AutorizacionCancelacionPagoCompraInvalidaError();
-  }
+  const autorizadoPorId = await autorizarCancelacion(pagosActivos.map((p) => p.fecha), autorizacion);
 
   return prisma.$transaction(async (tx) => {
     let cancelados = 0;
@@ -959,12 +939,6 @@ export class CompraYaCanceladaError extends Error {
   }
 }
 
-export class AutorizacionCancelacionInvalidaError extends Error {
-  constructor() {
-    super('Cancelar una compra de un dia anterior necesita autorizacion por telefono y PIN.');
-  }
-}
-
 export class CompraConMercanciaVendidaError extends Error {
   constructor() {
     super(
@@ -972,14 +946,6 @@ export class CompraConMercanciaVendidaError extends Error {
         'Solo se puede cancelar una compra cuyo inventario siga completo, sin tocar.'
     );
   }
-}
-
-function esMismoDia(fecha: Date, referencia: Date) {
-  return (
-    fecha.getFullYear() === referencia.getFullYear() &&
-    fecha.getMonth() === referencia.getMonth() &&
-    fecha.getDate() === referencia.getDate()
-  );
 }
 
 /**
@@ -1003,12 +969,7 @@ export async function cancelarCompra(
     throw new CompraYaCanceladaError();
   }
 
-  let autorizadaPorId: string | null = null;
-  if (!esMismoDia(compraActual.fecha, new Date())) {
-    if (!autorizacion) throw new AutorizacionCancelacionInvalidaError();
-    autorizadaPorId = await verificarAutorizadorPorTelefono(autorizacion.telefono, autorizacion.pin);
-    if (!autorizadaPorId) throw new AutorizacionCancelacionInvalidaError();
-  }
+  const autorizadaPorId = await autorizarCancelacion([compraActual.fecha], autorizacion);
 
   return prisma.$transaction(async (tx) => {
     // Se marca como cancelada PRIMERO, solo si todavia no lo estaba: si

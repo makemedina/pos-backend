@@ -1,6 +1,7 @@
 // Ventas y cotizaciones.
 // Se monta en routes/index.ts (despues de pedir sesion, salvo entrada.ts).
 import { Router } from 'express';
+import { CancelacionRequiereAutorizacionError } from '../services/cancelaciones';
 import {
   crearVenta,
   calcularUtilidadVenta,
@@ -10,7 +11,6 @@ import {
   CargoDomicilioInvalidoError,
   cancelarVenta,
   VentaYaCanceladaError,
-  AutorizacionCancelacionInvalidaError,
 } from '../services/ventas.service';
 import { SaldoAFavorInsuficienteError } from '../services/saldoAFavor.service';
 
@@ -164,8 +164,8 @@ router.post('/ventas/:id/cancelar', async (req, res) => {
     if (err instanceof VentaYaCanceladaError) {
       return res.status(409).json({ error: err.message, code: 'VENTA_YA_CANCELADA' });
     }
-    if (err instanceof AutorizacionCancelacionInvalidaError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION' });
+    if (err instanceof CancelacionRequiereAutorizacionError) {
+      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION', motivo: err.motivo });
     }
     console.error(err);
     res.status(500).json({ error: 'Error al cancelar la venta' });

@@ -153,3 +153,31 @@ describe('reparto de un pago', () => {
     expect(cargoPendiente({ cargoDomicilio: 50, cargoEsUtilidad: false }, pagos)).toBe(0);
   });
 });
+
+describe('proveedores', () => {
+  it('saldo a favor = excedentes - lo usado, sin cancelados', async () => {
+    const { saldoAFavorDePagosProveedor } = await import('./cuentas');
+    expect(
+      saldoAFavorDePagosProveedor([
+        { monto: 1200, metodoPago: 'efectivo', excedenteAFavor: 200, cancelado: false },
+        { monto: 150, metodoPago: 'saldo_favor', excedenteAFavor: 0, cancelado: false },
+        { monto: 500, metodoPago: 'transferencia', excedenteAFavor: 100, cancelado: true },
+        { monto: 30, metodoPago: 'saldo_favor', excedenteAFavor: 0, cancelado: true },
+      ])
+    ).toBe(50);
+  });
+  it('reparte el saldo a favor en orden y el resto va en dinero', async () => {
+    const { repartirSaldoAFavor } = await import('./cuentas');
+    expect(repartirSaldoAFavor(150, [{ compraId: 'a', monto: 100 }, { compraId: 'b', monto: 80 }, { compraId: 'c', monto: 20 }])).toEqual([
+      { compraId: 'a', deFavor: 100, enDinero: 0 },
+      { compraId: 'b', deFavor: 50, enDinero: 30 },
+      { compraId: 'c', deFavor: 0, enDinero: 20 },
+    ]);
+  });
+  it('una factura nueva con pago parcial queda parcial; pagada de mas queda pagada', async () => {
+    const { estadoPagoNota } = await import('./cuentas');
+    expect(estadoPagoNota(600, 1000)).toBe('parcial');
+    expect(estadoPagoNota(0, 1000)).toBe('pagada');
+    expect(estadoPagoNota(1000, 1000)).toBe('pendiente');
+  });
+});

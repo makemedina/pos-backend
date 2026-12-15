@@ -72,3 +72,26 @@ cuando se captura el banco (el vendedor no lo captura, lo completa el admin).
 banco + cartera (saldo total de todos los clientes) + inventario a costo −
 lo que se debe a proveedores. **Balanza esperada**: la del corte anterior +
 ganancia de lo vendido − gastos.
+
+## Cancelaciones
+
+La regla vive en `src/services/cancelaciones.ts` y la usan ventas, compras,
+pagos de clientes, pagos a proveedores, gastos y depósitos.
+
+**Cancelar libre**: algo de hoy, con el corte de hoy todavía abierto.
+**Pide teléfono y PIN de un administrador**: algo de un día anterior, o algo
+de hoy cuando el corte de hoy ya se cerró (completado), porque cambiaría un
+corte que ya se cuadró. El servidor responde `REQUIERE_AUTORIZACION` con el
+motivo (`dia_anterior`, `corte_cerrado` o `pin_invalido`) y la pantalla
+muestra su mensaje.
+
+## Proveedores (cuentas por pagar)
+
+Las facturas de proveedores usan las mismas reglas de Cuentas que las notas
+de clientes: **pagada / parcial / pendiente** con `estadoPagoNota`.
+
+**Saldo a favor de un proveedor**: lo que se le pagó de más (excedente de
+cada pago) menos lo que ya se usó para pagar otras facturas (pagos
+"saldo a favor"), sin contar cancelados. Se guarda en
+`Proveedor.saldoAFavor` y siempre debe ser igual a esa suma
+(`saldoAFavorDePagosProveedor`).

@@ -1,7 +1,8 @@
 // Compras a proveedores y sus pagos.
 // Se monta en routes/index.ts (despues de pedir sesion, salvo entrada.ts).
 import { Router } from 'express';
-import { crearCompra,registrarPagoCompra,registrarPagoMultiCompra,facturasPendientes,pagosCompra,cancelarPagoCompra,pagosProveedorAgrupados,cancelarGrupoPagoCompra,obtenerDetalleCompra,listarHistorialCompras,cancelarCompra,corregirCompraAContadoCredito,proveedoresConSaldoAFavor,SaldoAFavorProveedorInsuficienteError,SaldoAFavorProveedorYaUsadoError,subirFotoFacturaCompra,descargarFotoFacturaCompra,CompraYaCanceladaError,CompraConMercanciaVendidaError,AutorizacionCancelacionInvalidaError as AutorizacionCancelacionCompraInvalidaError,MontoPagoCompraInvalidoError,CompraNoEsDeHoyError,CorteYaHechoError,PagoCompraYaCanceladoError,AutorizacionCancelacionPagoCompraInvalidaError,ComprobantePagoCompraRequeridoError,obtenerPagoCompraPorId } from '../services/compras.service';
+import { CancelacionRequiereAutorizacionError } from '../services/cancelaciones';
+import { crearCompra,registrarPagoCompra,registrarPagoMultiCompra,facturasPendientes,pagosCompra,cancelarPagoCompra,pagosProveedorAgrupados,cancelarGrupoPagoCompra,obtenerDetalleCompra,listarHistorialCompras,cancelarCompra,corregirCompraAContadoCredito,proveedoresConSaldoAFavor,SaldoAFavorProveedorInsuficienteError,SaldoAFavorProveedorYaUsadoError,subirFotoFacturaCompra,descargarFotoFacturaCompra,CompraYaCanceladaError,CompraConMercanciaVendidaError,MontoPagoCompraInvalidoError,CompraNoEsDeHoyError,CorteYaHechoError,PagoCompraYaCanceladoError,ComprobantePagoCompraRequeridoError,obtenerPagoCompraPorId } from '../services/compras.service';
 import {
   subirFotoComprobantePago,
   descargarFotoComprobantePago
@@ -219,8 +220,8 @@ router.post('/compras/:id/cancelar', async (req, res) => {
     if (err instanceof CompraConMercanciaVendidaError) {
       return res.status(409).json({ error: err.message, code: 'MERCANCIA_YA_VENDIDA' });
     }
-    if (err instanceof AutorizacionCancelacionCompraInvalidaError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION' });
+    if (err instanceof CancelacionRequiereAutorizacionError) {
+      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION', motivo: err.motivo });
     }
     if (err instanceof SaldoAFavorProveedorYaUsadoError) {
       return res.status(409).json({ error: err.message, code: 'SALDO_FAVOR_YA_USADO' });
@@ -301,8 +302,8 @@ router.post('/compras/grupos-pago/:grupoKey/cancelar', requierePermiso('puedeReg
     if (err instanceof PagoCompraYaCanceladoError) {
       return res.status(409).json({ error: err.message, code: 'PAGO_YA_CANCELADO' });
     }
-    if (err instanceof AutorizacionCancelacionPagoCompraInvalidaError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION' });
+    if (err instanceof CancelacionRequiereAutorizacionError) {
+      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION', motivo: err.motivo });
     }
     if (err instanceof SaldoAFavorProveedorYaUsadoError) {
       return res.status(409).json({ error: err.message, code: 'SALDO_FAVOR_YA_USADO' });
@@ -325,8 +326,8 @@ router.post('/compras/:compraId/pagos/:pagoId/cancelar', requierePermiso('puedeR
     if (err instanceof PagoCompraYaCanceladoError) {
       return res.status(409).json({ error: err.message, code: 'PAGO_YA_CANCELADO' });
     }
-    if (err instanceof AutorizacionCancelacionPagoCompraInvalidaError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION' });
+    if (err instanceof CancelacionRequiereAutorizacionError) {
+      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION', motivo: err.motivo });
     }
     if (err instanceof SaldoAFavorProveedorYaUsadoError) {
       return res.status(409).json({ error: err.message, code: 'SALDO_FAVOR_YA_USADO' });

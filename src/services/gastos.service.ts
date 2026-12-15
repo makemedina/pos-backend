@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
-import { verificarAutorizadorPorTelefono } from './auth.service';
+import { autorizarCancelacion } from './cancelaciones';
 import { verificarSaldoBancoSuficiente, SaldoBancoInsuficienteError } from './configuracion.service';
 import { subirImagenR2, descargarImagenR2 } from './imagenesR2.service';
 import { fechaLocalDesdeString } from '../utils/fecha';
@@ -397,20 +397,6 @@ export class GastoYaCanceladoError extends Error {
   }
 }
 
-export class AutorizacionCancelacionGastoInvalidaError extends Error {
-  constructor() {
-    super('Cancelar un gasto de un dia anterior necesita autorizacion por telefono y PIN.');
-  }
-}
-
-function esMismoDia(fecha: Date, referencia: Date) {
-  return (
-    fecha.getFullYear() === referencia.getFullYear() &&
-    fecha.getMonth() === referencia.getMonth() &&
-    fecha.getDate() === referencia.getDate()
-  );
-}
-
 /**
  * Cancela un gasto (por ejemplo, si se capturo mal). No se borra --
  * queda marcado como cancelado, para poder auditar despues, y se excluye
@@ -430,12 +416,7 @@ export async function cancelarGasto(
     throw new GastoYaCanceladoError();
   }
 
-  let autorizadoPorId: string | null = null;
-  if (!esMismoDia(gastoActual.fecha, new Date())) {
-    if (!autorizacion) throw new AutorizacionCancelacionGastoInvalidaError();
-    autorizadoPorId = await verificarAutorizadorPorTelefono(autorizacion.telefono, autorizacion.pin);
-    if (!autorizadoPorId) throw new AutorizacionCancelacionGastoInvalidaError();
-  }
+  const autorizadoPorId = await autorizarCancelacion([gastoActual.fecha], autorizacion);
 
   return prisma.$transaction(async (tx) => {
     // Se marca como cancelado PRIMERO, solo si todavia no lo estaba: si
