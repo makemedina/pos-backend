@@ -41,7 +41,7 @@ export interface OpcionesReset {
  * operacion desde cero (o corregir una carga de prueba) sin tener que
  * borrar registro por registro. Es DEFINITIVO -- por eso exige la misma
  * palabra de confirmacion escrita a mano que ya se usaba, y por eso el
- * caller (routes/index.ts) crea automaticamente un respaldo completo
+ * caller (routes/admin.ts) crea automaticamente un respaldo completo
  * justo antes de ejecutar esto (ver backup.service.ts).
  */
 export async function ejecutarReset(confirmacion: string, opciones: OpcionesReset) {
