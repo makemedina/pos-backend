@@ -1,9 +1,10 @@
 // Inventario: lotes, ajustes, movimientos y antiguedad.
 // Se monta en routes/index.ts (despues de pedir sesion, salvo entrada.ts).
 import { Router } from 'express';
-import { crearAjusteInventario,detalleMovimientosInventario,lotesDeVariante,reporteAntiguedadStock,obtenerAjustePorId,AutorizacionInvalidaError,StockInsuficienteParaAjusteError } from '../services/inventario.service';
+import { crearAjusteInventario,detalleMovimientosInventario,lotesDeVariante,reporteAntiguedadStock,obtenerAjustePorId,StockInsuficienteParaAjusteError } from '../services/inventario.service';
 
 import { requierePermiso } from '../middleware/auth';
+import { contextoDe, responderSiFaltaAutorizacion } from '../services/autorizacion';
 
 export const router = Router();
 
@@ -22,12 +23,10 @@ router.get('/inventario/lotes/:varianteId', async (req, res) => {
 router.post('/inventario/ajustes', async (req, res) => {
   try {
     // solicitadoPorId ya no viene del body: siempre es quien esta logueado.
-    const ajuste = await crearAjusteInventario({ ...req.body, solicitadoPorId: req.usuario!.id });
+    const ajuste = await crearAjusteInventario({ ...req.body, solicitadoPorId: req.usuario!.id, autorizacion: contextoDe(req) });
     res.status(201).json(ajuste);
   } catch (err) {
-    if (err instanceof AutorizacionInvalidaError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION' });
-    }
+    if (await responderSiFaltaAutorizacion(res, err)) return;
     if (err instanceof StockInsuficienteParaAjusteError) {
       return res.status(409).json({ error: err.message, code: 'STOCK_INSUFICIENTE' });
     }

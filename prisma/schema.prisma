@@ -24,28 +24,29 @@ model Usuario {
   creadoEn DateTime @default(now())
 
   permisos                          PermisosUsuario?
-  ventasRegistradas                 Venta[]            @relation("VendedorVenta")
-  gastosRegistrados                 Gasto[]            @relation("RegistraGasto")
+  ventasRegistradas                 Venta[]                  @relation("VendedorVenta")
+  gastosRegistrados                 Gasto[]                  @relation("RegistraGasto")
+  mantenimientosRegistrados         MantenimientoAutomovil[] @relation("RegistraMantenimiento")
   cortesRegistrados                 CorteCaja[]
-  ajustesSolicitados                AjusteInventario[] @relation("SolicitaAjuste")
-  ajustesAutorizados                AjusteInventario[] @relation("AutorizaAjuste")
-  itemsAutorizados                  VentaItem[]        @relation("AutorizaPrecio")
+  ajustesSolicitados                AjusteInventario[]       @relation("SolicitaAjuste")
+  ajustesAutorizados                AjusteInventario[]       @relation("AutorizaAjuste")
+  itemsAutorizados                  VentaItem[]              @relation("AutorizaPrecio")
   pagosVentaRegistrados             PagoVenta[]
   pagosCompraRegistrados            PagoCompra[]
-  ventasCanceladas                  Venta[]            @relation("CancelaVenta")
-  ventasAutorizadasCancelacion      Venta[]            @relation("AutorizaCancelacionVenta")
-  comprasCanceladas                 Compra[]           @relation("CancelaCompra")
-  comprasAutorizadasCancelacion     Compra[]           @relation("AutorizaCancelacionCompra")
-  gastosCancelados                  Gasto[]            @relation("CancelaGasto")
-  gastosAutorizadosCancelacion      Gasto[]            @relation("AutorizaCancelacionGasto")
-  depositosRegistrados              DepositoBanco[]    @relation("RegistraDeposito")
-  depositosCancelados               DepositoBanco[]    @relation("CancelaDeposito")
-  depositosAutorizadosCancelacion   DepositoBanco[]    @relation("AutorizaCancelacionDeposito")
-  cotizacionesRegistradas           Cotizacion[]       @relation("VendedorCotizacion")
-  pagosVentaCancelados              PagoVenta[]        @relation("CancelaPagoVenta")
-  pagosVentaAutorizadosCancelacion  PagoVenta[]        @relation("AutorizaCancelacionPagoVenta")
-  pagosCompraCancelados             PagoCompra[]       @relation("CancelaPagoCompra")
-  pagosCompraAutorizadosCancelacion PagoCompra[]       @relation("AutorizaCancelacionPagoCompra")
+  ventasCanceladas                  Venta[]                  @relation("CancelaVenta")
+  ventasAutorizadasCancelacion      Venta[]                  @relation("AutorizaCancelacionVenta")
+  comprasCanceladas                 Compra[]                 @relation("CancelaCompra")
+  comprasAutorizadasCancelacion     Compra[]                 @relation("AutorizaCancelacionCompra")
+  gastosCancelados                  Gasto[]                  @relation("CancelaGasto")
+  gastosAutorizadosCancelacion      Gasto[]                  @relation("AutorizaCancelacionGasto")
+  depositosRegistrados              DepositoBanco[]          @relation("RegistraDeposito")
+  depositosCancelados               DepositoBanco[]          @relation("CancelaDeposito")
+  depositosAutorizadosCancelacion   DepositoBanco[]          @relation("AutorizaCancelacionDeposito")
+  cotizacionesRegistradas           Cotizacion[]             @relation("VendedorCotizacion")
+  pagosVentaCancelados              PagoVenta[]              @relation("CancelaPagoVenta")
+  pagosVentaAutorizadosCancelacion  PagoVenta[]              @relation("AutorizaCancelacionPagoVenta")
+  pagosCompraCancelados             PagoCompra[]             @relation("CancelaPagoCompra")
+  pagosCompraAutorizadosCancelacion PagoCompra[]             @relation("AutorizaCancelacionPagoCompra")
   llamadasClienteRegistradas        LlamadaCliente[]
   notasClienteEscritas              NotaCliente[]
   prospectosRegistrados             Prospecto[]
@@ -230,7 +231,7 @@ model PagoCompra {
   fotoComprobanteKey String?
   // Parte de `monto` que NO cubrio la factura y se fue al saldo a favor
   // del proveedor (monto sigue siendo lo que salio de caja/banco).
-  excedenteAFavor    Decimal   @default(0) @db.Decimal(12, 2)
+  excedenteAFavor    Decimal @default(0) @db.Decimal(12, 2)
 
   @@index([grupoPagoId])
 }
@@ -467,39 +468,39 @@ model VentaItem {
 }
 
 model PagoVenta {
-  id                 String    @id @default(uuid())
-  ventaId            String
-  venta              Venta     @relation(fields: [ventaId], references: [id])
-  fecha              DateTime  @default(now())
-  monto              Decimal   @db.Decimal(12, 2)
-  metodoPago         String
-  registradoPorId    String?
-  registradoPor      Usuario?  @relation(fields: [registradoPorId], references: [id])
-  cancelado          Boolean   @default(false)
-  canceladoEn        DateTime?
-  canceladoPorId     String?
-  canceladoPor       Usuario?  @relation("CancelaPagoVenta", fields: [canceladoPorId], references: [id])
-  autorizadoPorId    String?
-  autorizadoPor      Usuario?  @relation("AutorizaCancelacionPagoVenta", fields: [autorizadoPorId], references: [id])
+  id                  String    @id @default(uuid())
+  ventaId             String
+  venta               Venta     @relation(fields: [ventaId], references: [id])
+  fecha               DateTime  @default(now())
+  monto               Decimal   @db.Decimal(12, 2)
+  metodoPago          String
+  registradoPorId     String?
+  registradoPor       Usuario?  @relation(fields: [registradoPorId], references: [id])
+  cancelado           Boolean   @default(false)
+  canceladoEn         DateTime?
+  canceladoPorId      String?
+  canceladoPor        Usuario?  @relation("CancelaPagoVenta", fields: [canceladoPorId], references: [id])
+  autorizadoPorId     String?
+  autorizadoPor       Usuario?  @relation("AutorizaCancelacionPagoVenta", fields: [autorizadoPorId], references: [id])
   // Comparten el mismo grupoPagoId todos los PagoVenta creados en UNA
   // sola accion de "registrar pago" -- ya sea un abono a una sola nota
   // repartido en varios metodos, o un pago repartido entre varias notas
   // (o ambos a la vez). Sirve para poder reimprimir despues el
   // comprobante COMPLETO tal como se genero la primera vez, en vez de
   // solo la parte de una nota individual.
-  grupoPagoId        String?
+  grupoPagoId         String?
   // Obligatoria cuando metodoPago es transferencia (ver validacion en
   // cartera.service.ts) -- foto del comprobante de la transferencia,
   // mismo patron que Gasto.fotoComprobanteKey.
-  fotoComprobanteKey String?
+  fotoComprobanteKey  String?
   // Solo para metodoPago "saldo_favor": de que notas se tomo el saldo a
   // favor y cuanto de cada una ([{ ventaId, monto }]), para regresarselo
   // a esas mismas notas si este pago o su venta se cancelan.
-  consumosSaldoFavor Json?
+  consumosSaldoFavor  Json?
   // Parte de este pago que cubre el cargo a domicilio de la nota (solo en
   // notas con cargoEsUtilidad). El resto se reparte entre los productos
   // (PagoAsignacion). Se pone en 0 si el pago se cancela.
-  montoCargoDomicilio Decimal @default(0) @db.Decimal(12, 2)
+  montoCargoDomicilio Decimal   @default(0) @db.Decimal(12, 2)
 
   asignaciones PagoAsignacion[]
 
@@ -554,11 +555,38 @@ model CategoriaGasto {
 // Vehiculos del negocio, para asignarles los gastos de transporte y
 // combustible. Se ocultan (activo = false) en vez de borrarse.
 model Automovil {
-  id     String  @id @default(uuid())
-  nombre String
-  placas String?
-  activo Boolean @default(true)
-  gastos Gasto[]
+  id             String                   @id @default(uuid())
+  nombre         String
+  placas         String?
+  activo         Boolean                  @default(true)
+  // Odometro: el kilometraje mas alto registrado (sube con cada mantenimiento
+  // o lectura, nunca baja).
+  kilometraje    Int                      @default(0)
+  gastos         Gasto[]
+  mantenimientos MantenimientoAutomovil[]
+}
+
+// Historial de mantenimientos de un vehiculo de reparto. "proximoKilometraje"
+// y "proximaFecha" dicen cuando toca el siguiente servicio; el estado del
+// vehiculo sale del ultimo mantenimiento registrado (ver mantenimiento.service.ts).
+// El costo es informativo: no mueve caja ni banco (si se pago, va tambien como gasto).
+model MantenimientoAutomovil {
+  id                 String    @id @default(uuid())
+  automovilId        String
+  automovil          Automovil @relation(fields: [automovilId], references: [id])
+  fecha              DateTime
+  tipo               String // "preventivo" o "correctivo"
+  descripcion        String
+  kilometraje        Int?
+  costo              Decimal   @default(0) @db.Decimal(12, 2)
+  proveedor          String?
+  proximoKilometraje Int?
+  proximaFecha       DateTime?
+  registradoPorId    String
+  registradoPor      Usuario   @relation("RegistraMantenimiento", fields: [registradoPorId], references: [id])
+  creadoEn           DateTime  @default(now())
+
+  @@index([automovilId, fecha])
 }
 
 model Gasto {
@@ -665,21 +693,21 @@ model Configuracion {
 // un corte desde el historico solo se pueden corregir los montos
 // contados a mano (efectivoContado, saldoBancoContado).
 model CorteCaja {
-  id                             String   @id @default(uuid())
+  id                             String    @id @default(uuid())
   registradoPorId                String
-  registradoPor                  Usuario  @relation(fields: [registradoPorId], references: [id])
+  registradoPor                  Usuario   @relation(fields: [registradoPorId], references: [id])
   fecha                          DateTime // dia que representa este corte, normalizado a medianoche
-  creadoEn                       DateTime @default(now())
-  actualizadoEn                  DateTime @updatedAt
-  efectivoContado                Decimal  @db.Decimal(12, 2)
+  creadoEn                       DateTime  @default(now())
+  actualizadoEn                  DateTime  @updatedAt
+  efectivoContado                Decimal   @db.Decimal(12, 2)
   // null = pendiente: el corte lo hizo un vendedor (no ve bancos) y el
   // administrador todavia no captura el saldo del banco.
-  saldoBancoContado              Decimal? @db.Decimal(12, 2)
+  saldoBancoContado              Decimal?  @db.Decimal(12, 2)
   // Cuanto efectivo y banco DEBIA haber al momento de cerrar/contar (desde
   // el 2026-12-15), para que el corte se vea igual al reimprimirlo. null
   // en cortes anteriores: se calcula como antes (ver cuadre.ts).
-  efectivoEsperado               Decimal? @db.Decimal(12, 2)
-  bancoEsperado                  Decimal? @db.Decimal(12, 2)
+  efectivoEsperado               Decimal?  @db.Decimal(12, 2)
+  bancoEsperado                  Decimal?  @db.Decimal(12, 2)
   // Casilla "el efectivo de la liquidacion cuadra" que se marca al
   // guardar el corte. false = no cuadra (con observacion obligatoria);
   // null = corte anterior a esta casilla.
@@ -689,10 +717,10 @@ model CorteCaja {
   // conteo de efectivo, la casilla y la observacion.
   completadoEn                   DateTime?
   completadoPorNombre            String?
-  utilidadDia                    Decimal  @default(0) @db.Decimal(12, 2)
-  gastosDia                      Decimal  @default(0) @db.Decimal(12, 2)
-  valorInventario                Decimal  @default(0) @db.Decimal(12, 2)
-  balanzaTotal                   Decimal  @default(0) @db.Decimal(12, 2)
+  utilidadDia                    Decimal   @default(0) @db.Decimal(12, 2)
+  gastosDia                      Decimal   @default(0) @db.Decimal(12, 2)
+  valorInventario                Decimal   @default(0) @db.Decimal(12, 2)
+  balanzaTotal                   Decimal   @default(0) @db.Decimal(12, 2)
   // Nota libre para cuando el corte no cuadra y ya se sabe (o se sospecha)
   // por que -- para no tener que acordarse despues, queda grabada con el
   // corte y se puede agregar/editar tanto al capturarlo como despues
@@ -831,56 +859,56 @@ model ConexionWhatsapp {
 // Ese numero no se puede usar en la app del celular: se atiende desde
 // la pantalla Chats del POS. Llegan por el webhook (whatsappWebhook.ts).
 model ChatWhatsapp {
-  id               String    @id @default(uuid())
+  id               String                @id @default(uuid())
   // wa_id tal como lo manda Meta (ej. 5216671234567); a ese se responde.
-  telefono         String    @unique
+  telefono         String                @unique
   // Nombre de perfil de WhatsApp del cliente.
   nombre           String?
   // Nombre con que lo guardamos nosotros (contacto agregado a mano).
   nombreContacto   String?
-  ultimoMensajeEn  DateTime  @default(now())
+  ultimoMensajeEn  DateTime              @default(now())
   // Ultimo mensaje del cliente: se le puede escribir libre hasta 24 h despues.
   ultimoEntranteEn DateTime?
   ultimoTexto      String?
-  noLeidos         Int       @default(0)
+  noLeidos         Int                   @default(0)
   // Titulo del anuncio por el que escribio la primera vez, si vino de uno.
   anuncio          String?
-  creadoEn         DateTime  @default(now())
+  creadoEn         DateTime              @default(now())
   mensajes         MensajeChatWhatsapp[]
 
   @@index([ultimoMensajeEn])
 }
 
 model MensajeChatWhatsapp {
-  id            String       @id @default(uuid())
-  chatId        String
-  chat          ChatWhatsapp @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  id              String       @id @default(uuid())
+  chatId          String
+  chat            ChatWhatsapp @relation(fields: [chatId], references: [id], onDelete: Cascade)
   // Id del mensaje en WhatsApp (wamid); Meta puede reenviar el mismo webhook.
-  waId          String?      @unique
-  entrante      Boolean
+  waId            String?      @unique
+  entrante        Boolean
   // text, image, audio, video, document, sticker, location, ...
-  tipo          String
-  texto         String?
-  mediaId       String?
-  mediaMime     String?
-  nombreArchivo String?
+  tipo            String
+  texto           String?
+  mediaId         String?
+  mediaMime       String?
+  nombreArchivo   String?
   // Solo salientes: sent | delivered | read | failed.
-  estado        String?
-  error         String?
-  usuarioId     String?
-  usuarioNombre String?
+  estado          String?
+  error           String?
+  usuarioId       String?
+  usuarioNombre   String?
   // Mensaje al que responde (wamid), para mostrar la cita.
-  contextoWaId  String?
+  contextoWaId    String?
   // Reaccion (emoji) que le puso el cliente y la que le pusimos nosotros.
   reaccionCliente String?
   reaccionNegocio String?
   // Solo en el POS (WhatsApp no deja hacerlo del lado del cliente por la API):
   // mensaje fijado arriba del chat, destacado con estrella, o borrado de la vista.
-  fijadoEn      DateTime?
-  destacado     Boolean      @default(false)
-  eliminadoEn   DateTime?
-  eliminadoPor  String?
-  enviadoEn     DateTime     @default(now())
+  fijadoEn        DateTime?
+  destacado       Boolean      @default(false)
+  eliminadoEn     DateTime?
+  eliminadoPor    String?
+  enviadoEn       DateTime     @default(now())
 
   @@index([chatId, enviadoEn])
   @@index([mediaId])
@@ -903,4 +931,31 @@ model BitacoraSeguridad {
   @@index([creadoEn])
   @@index([evento, creadoEn])
   @@index([usuarioId, creadoEn])
+}
+
+// Solicitud de autorizacion (services/autorizacion.ts). Cuando alguien sin
+// permiso de autorizar hace algo que lo necesita (vender bajo costo,
+// cancelar algo de otro dia, ajustar inventario, corregir), el servidor no
+// lo hace: crea esta solicitud, avisa a quienes pueden aprobar y espera.
+// La aprobacion (o el codigo de un solo uso) sirve UNA vez y solo para esa
+// misma accion: "huella" es el SHA-256 de la accion exacta.
+model SolicitudAutorizacion {
+  id                  String    @id @default(uuid())
+  creadaEn            DateTime  @default(now())
+  expiraEn            DateTime
+  tipo                String // venta_bajo_costo | cancelacion | ajuste_inventario | correccion
+  huella              String
+  descripcion         String // lo que ve quien aprueba
+  detalle             Json?
+  solicitadoPorId     String
+  estado              String    @default("pendiente") // pendiente | aprobada | rechazada | usada
+  resueltaPorId       String?
+  resueltaEn          DateTime?
+  codigoHash          String?
+  codigoExpira        DateTime?
+  codigoGeneradoPorId String?
+  usadaEn             DateTime?
+
+  @@index([estado, creadaEn])
+  @@index([solicitadoPorId, huella])
 }

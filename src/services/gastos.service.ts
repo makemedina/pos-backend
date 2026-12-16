@@ -1,3 +1,4 @@
+import type { ContextoAutorizacion } from './autorizacion';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
 import { autorizarCancelacion } from './cancelaciones';
@@ -409,14 +410,14 @@ export class GastoYaCanceladoError extends Error {
 export async function cancelarGasto(
   gastoId: string,
   solicitadoPorId: string,
-  autorizacion?: { telefono: string; pin: string }
+  ctx: ContextoAutorizacion
 ) {
   const gastoActual = await prisma.gasto.findUniqueOrThrow({ where: { id: gastoId } });
   if (gastoActual.cancelado) {
     throw new GastoYaCanceladoError();
   }
 
-  const autorizadoPorId = await autorizarCancelacion([gastoActual.fecha], autorizacion);
+  const autorizadoPorId = await autorizarCancelacion([gastoActual.fecha], ctx, { objeto: 'gasto', id: gastoActual.id, monto: Number(gastoActual.monto), fecha: gastoActual.fecha });
 
   return prisma.$transaction(async (tx) => {
     // Se marca como cancelado PRIMERO, solo si todavia no lo estaba: si

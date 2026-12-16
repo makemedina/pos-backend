@@ -17,7 +17,8 @@ Este documento no es una certificación. SOC 2 requiere una auditoría de un CPA
 | Visibilidad de datos | Toda respuesta de `/api` pasa por `services/visibilidad.ts`: quita costos, utilidad y banco (en cualquier nivel) a quien no tiene permiso; con pruebas que fingen ser un vendedor | CC6.3, C1.1 | A.5.15, A.8.3 |
 | PIN con hash | bcrypt (10 rondas); el hash nunca sale en ninguna respuesta (incluido `PUT /usuarios/:id/permisos`, que antes lo filtraba) | CC6.1 | A.8.5, A.5.17 |
 | Política de PIN | 4 a 8 dígitos, validado en el servidor al crear o cambiar | CC6.1 | A.5.17 |
-| Anti fuerza bruta | 5 fallos por teléfono → bloqueo 15 min; 30 fallos por IP en 15 min → bloqueo de la IP; el PIN de autorización comparte el contador | CC6.1, CC6.8 | A.8.5 |
+| Anti fuerza bruta | 5 fallos por teléfono → bloqueo 15 min; 30 fallos por IP en 15 min → bloqueo de la IP; los códigos de autorización tienen su propio contador (5 fallos → 15 min) | CC6.1, CC6.8 | A.8.5 |
+| Autorización de un solo uso | Vender bajo costo, cancelar de días anteriores, ajustes y correcciones se aprueban desde el celular del administrador o con un código de 6 dígitos; cada aprobación sirve una vez, solo para esa acción exacta, y caduca en 10 min. El PIN de entrada ya no autoriza. Ver `services/autorizacion.ts` | CC6.1, CC6.3 | A.5.15, A.8.2 |
 | Anti enumeración | Teléfono inexistente tarda lo mismo que uno real (bcrypt de relleno) y da el mismo mensaje | CC6.1 | A.8.5 |
 | Tokens de sesión | 256 bits aleatorios; en la base se guarda solo el SHA-256 (una copia de la base o un respaldo filtrado no sirve para entrar) | CC6.1, C1.1 | A.8.5, A.8.24 |
 | Duración de sesión | 12 h de inactividad y **tope absoluto de 7 días** (`SESION_MAX_DIAS`) | CC6.1 | A.8.5 |
@@ -67,7 +68,7 @@ SOC 2 e ISO 27001 piden evidencia de que estas cosas se hacen. Para un negocio d
 | Proceso | Frecuencia | Evidencia | SOC 2 | ISO |
 |---|---|---|---|---|
 | Revisión de accesos: quién tiene usuario en el POS, Railway, GitHub, Cloudflare, Meta; quitar a quien ya no esté | Trimestral | Captura de la lista + fecha | CC6.2, CC6.3 | A.5.18 |
-| Baja de empleado: “Dar de baja” en el POS el mismo día, cambiar PIN de autorización si lo conocía | Al salir | Evento `usuario.desactivado` en bitácora | CC6.2 | A.6.5 |
+| Baja de empleado: “Dar de baja” en el POS el mismo día | Al salir | Evento `usuario.desactivado` en bitácora | CC6.2 | A.6.5 |
 | Revisión de la bitácora (logins fallidos, cambios de permisos) | Mensual | Nota con fecha | CC7.2 | A.8.15 |
 | Prueba de restauración de respaldo | Trimestral | Registro de la prueba | A1.3 | A.8.13 |
 | Actualización de dependencias (`npm audit`) | Mensual | Commit | CC7.1 | A.8.8 |

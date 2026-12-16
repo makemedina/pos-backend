@@ -1,3 +1,4 @@
+import type { ContextoAutorizacion } from './autorizacion';
 import { prisma } from '../prisma';
 import { autorizarCancelacion } from './cancelaciones';
 import { subirImagenR2, descargarImagenR2 } from './imagenesR2.service';
@@ -104,14 +105,14 @@ export async function listarDepositos(usuario: {
 export async function cancelarDeposito(
   depositoId: string,
   solicitadoPorId: string,
-  autorizacion?: { telefono: string; pin: string }
+  ctx: ContextoAutorizacion
 ) {
   const depositoActual = await prisma.depositoBanco.findUniqueOrThrow({ where: { id: depositoId } });
   if (depositoActual.cancelado) {
     throw new DepositoYaCanceladoError();
   }
 
-  const autorizadoPorId = await autorizarCancelacion([depositoActual.fecha], autorizacion);
+  const autorizadoPorId = await autorizarCancelacion([depositoActual.fecha], ctx, { objeto: 'depósito', id: depositoActual.id, monto: Number(depositoActual.monto), fecha: depositoActual.fecha });
 
   return prisma.$transaction(async (tx) => {
     // Se marca como cancelado PRIMERO, solo si todavia no lo estaba: si

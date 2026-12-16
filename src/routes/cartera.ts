@@ -1,7 +1,7 @@
 // Cartera: cobranza y pagos de clientes.
 // Se monta en routes/index.ts (despues de pedir sesion, salvo entrada.ts).
 import { Router } from 'express';
-import { CancelacionRequiereAutorizacionError } from '../services/cancelaciones';
+import { contextoDe, responderSiFaltaAutorizacion } from '../services/autorizacion';
 import { SaldoAFavorInsuficienteError } from '../services/saldoAFavor.service';
 import {
   resumenCarteraClientes,
@@ -197,20 +197,17 @@ router.get('/cartera/clientes/:clienteId/pagos', requierePermiso('puedeVerCarter
 
 router.post('/cartera/grupos-pago/:grupoKey/cancelar', requierePermiso('puedeRegistrarPagos'), async (req, res) => {
   try {
-    const { telefono, pin } = req.body || {};
     const resultado = await cancelarGrupoPago(
       req.params.grupoKey,
       req.usuario!.id,
-      telefono && pin ? { telefono, pin } : undefined
+      contextoDe(req)
     );
     res.json(resultado);
   } catch (err) {
     if (err instanceof PagoYaCanceladoError) {
       return res.status(409).json({ error: err.message, code: 'PAGO_YA_CANCELADO' });
     }
-    if (err instanceof CancelacionRequiereAutorizacionError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION', motivo: err.motivo });
-    }
+    if (await responderSiFaltaAutorizacion(res, err)) return;
     console.error(err);
     res.status(500).json({ error: 'Error al cancelar el pago' });
   }
@@ -353,20 +350,17 @@ router.get('/ventas/pagos/:pagoId/comprobante', requierePermiso('puedeVerCartera
 
 router.post('/ventas/:ventaId/pagos/:pagoId/cancelar', requierePermiso('puedeRegistrarPagos'), async (req, res) => {
   try {
-    const { telefono, pin } = req.body || {};
     const pago = await cancelarPagoVenta(
       req.params.pagoId,
       req.usuario!.id,
-      telefono && pin ? { telefono, pin } : undefined
+      contextoDe(req)
     );
     res.json(pago);
   } catch (err) {
     if (err instanceof PagoYaCanceladoError) {
       return res.status(409).json({ error: err.message, code: 'PAGO_YA_CANCELADO' });
     }
-    if (err instanceof CancelacionRequiereAutorizacionError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION', motivo: err.motivo });
-    }
+    if (await responderSiFaltaAutorizacion(res, err)) return;
     console.error(err);
     res.status(500).json({ error: 'Error al cancelar el pago' });
   }

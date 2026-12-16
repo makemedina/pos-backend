@@ -79,14 +79,12 @@ La regla vive en `src/services/cancelaciones.ts` y la usan ventas, compras,
 pagos de clientes, pagos a proveedores, gastos y depósitos.
 
 **Cancelar libre**: algo de hoy, con el corte de hoy todavía abierto.
-**Pide teléfono y PIN de un administrador**: algo de un día anterior, o algo
-de hoy cuando el corte de hoy ya se cerró (completado), porque cambiaría un
-corte que ya se cuadró. El servidor responde `REQUIERE_AUTORIZACION` con el
-motivo (`dia_anterior`, `corte_cerrado` o `pin_invalido`) y la pantalla
-muestra su mensaje.
+**Necesita autorización**: algo de un día anterior, o algo de hoy cuando el
+corte de hoy ya se cerró (completado), porque cambiaría un corte que ya se
+cuadró. Ver "Autorización" abajo.
 
 **Corte guardado con el banco pendiente**: cuenta como abierto (decisión del
-dueño, 2026-12-15). Solo el corte completado pide PIN para cancelar.
+dueño, 2026-12-15). Solo el corte completado pide autorización para cancelar.
 
 ## Proveedores (cuentas por pagar)
 
@@ -115,3 +113,34 @@ administrador, aunque el vendedor tenga *ver utilidad*.
 lotes que gastaría la venta (del más viejo al más nuevo). Necesita
 autorización. A quien no ve costos el servidor solo le contesta sí o no
 (`POST /api/ventas/revisar-precio`), nunca el costo.
+
+## Autorización
+
+Permiso de un administrador (o de alguien con "puede autorizar") para hacer
+algo que el vendedor solo no puede: vender bajo costo, cancelar algo de un
+día anterior o con el corte cerrado, ajustar inventario y corregir un
+renglón. Vive en `src/services/autorizacion.ts` (servidor) y
+`src/autorizacion.ts` + `EsperaAutorizacion.tsx` (pantalla). Decidido por el
+dueño el 2026-12-15; el PIN de entrada ya **no** autoriza nada.
+
+**Solicitud**: lo que crea el servidor cuando alguien sin permiso intenta la
+acción (`REQUIERE_AUTORIZACION`). Avisa por push a quien puede aprobar y
+aparece en la pantalla **Autorizaciones** (con contador). Caduca en 10 min.
+
+**Aprobación**: desde el celular de quien aprueba; el primero que contesta
+gana. Sirve **una sola vez** y solo para esa acción exacta (huella de lo que
+se iba a hacer: si cambia el precio, la cantidad o el producto, se pide otra).
+
+**Código**: 6 dígitos que quien aprueba genera desde la solicitud para
+dictarlo por teléfono. Mismas reglas: una vez, esa solicitud, 10 min. 5
+códigos equivocados bloquean al vendedor 15 min.
+
+**Quien puede autorizar** no pide nada: el servidor le aprueba lo suyo y lo
+anota como autorizado por él mismo.
+
+**Descripción vs. detalle**: la descripción (lo que lee el vendedor) nunca
+lleva costos; los costos van en `detalle` con nombre `costo*`, y Visibilidad
+los quita a quien no puede verlos.
+
+Todo queda en la bitácora: `autorizacion.solicitada`, `.aprobada`,
+`.rechazada`, `.codigo_generado`, `.codigo_invalido`, `.usada`.

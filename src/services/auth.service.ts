@@ -183,62 +183,8 @@ export async function revocarSesionesUsuario(usuarioId: string, exceptoToken?: s
   return count;
 }
 
-/**
- * Confirma que un usuario puede actuar como autorizador de una venta bajo
- * costo o de un ajuste de inventario: debe existir, estar activo, tener el
- * switch puedeAutorizar (o ser administrador), y su PIN debe coincidir con
- * el que se capturo en el momento. Este PIN es el "codigo remoto" que el
- * administrador dicta al vendedor via llamada/whatsapp -- es la version
- * minima viable mientras se construye el flujo de aprobacion push
- * (pendiente #1 de la lista original).
- */
-/**
- * Igual que verificarAutorizador, pero identifica al autorizador por su
- * telefono en vez de su ID -- mucho mas practico en campo, ya que el
- * administrador se sabe su telefono de memoria (es el mismo con el que
- * hace login), no un UUID interno.
- * Regresa el ID real del usuario si la autorizacion es valida (para
- * guardarlo en el registro de auditoria), o null si no lo es.
- *
- * Comparte el contador de intentos fallidos con el login (misma clave:
- * el telefono). Sin esto, cualquier vendedor con sesion podria probar
- * los 10,000 PINs del administrador por aqui -- este camino no pasaba por
- * el limite de /auth/login -- y despues entrar como administrador.
- */
-export async function verificarAutorizadorPorTelefono(
-  telefono: string,
-  pin: string
-): Promise<string | null> {
-  if (verificarBloqueo(telefono) !== null) return null;
-
-  const usuario = await prisma.usuario.findUnique({
-    where: { telefono },
-    include: { permisos: true },
-  });
-
-  const autorizado =
-    !!usuario?.activo && (usuario.rolBase === 'administrador' || !!usuario.permisos?.puedeAutorizar);
-  if (!autorizado || !(await bcrypt.compare(pin, usuario!.pin))) {
-    registrarIntentoFallido(telefono);
-    return null;
-  }
-
-  limpiarIntentos(telefono);
-  return usuario!.id;
-}
-
-export async function verificarAutorizador(usuarioId: string, pin: string): Promise<boolean> {
-  const usuario = await prisma.usuario.findUnique({
-    where: { id: usuarioId },
-    include: { permisos: true },
-  });
-
-  if (!usuario || !usuario.activo) return false;
-  const autorizado = usuario.rolBase === 'administrador' || usuario.permisos?.puedeAutorizar;
-  if (!autorizado) return false;
-
-  return bcrypt.compare(pin, usuario.pin);
-}
+// Autorizar (vender bajo costo, cancelar de dias anteriores, ajustes,
+// correcciones) ya NO usa el PIN de entrada: ver services/autorizacion.ts.
 
 export async function listarUsuarios() {
   const usuarios = await prisma.usuario.findMany({

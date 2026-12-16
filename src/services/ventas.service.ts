@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
 import { autorizarCancelacion } from './cancelaciones';
-import { verificarAutorizadorPorTelefono } from './auth.service';
+import { exigirAutorizacion, type ContextoAutorizacion } from './autorizacion';
 import { consumirSaldoAFavor, restaurarSaldoAFavor } from './saldoAFavor.service';
 import { redondearCentavos } from '../utils/dinero';
 import { estadoPagoNota, saldoTotalCliente, repartirPago, gananciaDeLoVendido, gananciaCobradaDeNota, margenDeItem } from './cuentas';
@@ -10,12 +10,6 @@ interface ItemVentaInput {
   varianteId: string;
   cantidad: number;       // kg que el cliente quiere comprar
   precioUnitario: number; // precio final acordado (puede diferir del precio de lista)
-  // Si el precio queda por debajo del costo, estos tres campos son obligatorios.
-  // El administrador se identifica por su TELEFONO (no un ID interno) porque
-  // es el mismo dato que usa para hacer login, mucho mas facil de dictar.
-  autorizadoPorTelefono?: string;
-  autorizadoPin?: string;
-  motivoAutorizacion?: string;
 }
 
 interface PagoInicialInput {
@@ -25,6 +19,10 @@ interface PagoInicialInput {
 
 interface CrearVentaInput {
   vendedorId: string;
+  // Si algun precio queda por debajo del costo: el motivo es obligatorio y
+  // la venta necesita autorizacion (services/autorizacion.ts).
+  motivoAutorizacion?: string;
+  autorizacion?: ContextoAutorizacion;
   clienteId: string;
   items: ItemVentaInput[];
   esCredito: boolean;
@@ -49,10 +47,36 @@ export class StockInsuficienteError extends Error {
   }
 }
 
-export class PrecioBajoCostoSinAutorizarError extends Error {
-  constructor(public varianteId: string) {
-    super('Un precio de esta venta está por debajo del costo y necesita autorización de un administrador.');
+export class MotivoBajoCostoFaltanteError extends Error {
+  constructor() {
+    super('Un precio de esta venta está por debajo del costo: escribe el motivo para pedir autorización.');
   }
+}
+
+/**
+ * Que renglones de una venta quedan bajo costo, gastando los lotes en orden
+ * (FIFO) como lo hara la venta: si el mismo producto viene en dos renglones,
+ * el segundo empieza donde se quedo el primero.
+ */
+export function renglonesBajoCosto(
+  items: { varianteId: string; cantidad: number; precioUnitario: number }[],
+  lotesFifoPorVariante: Map<string, { costoUnitario: number; cantidadDisponible: number }[]>
+): number[] {
+  const restantes = new Map<string, { costoUnitario: number; cantidadDisponible: number }[]>();
+  for (const [v, lotes] of lotesFifoPorVariante) restantes.set(v, lotes.map((l) => ({ ...l })));
+  const bajo: number[] = [];
+  items.forEach((item, i) => {
+    const lotes = (restantes.get(item.varianteId) ?? []).filter((l) => l.cantidadDisponible > 0);
+    if (consumoBajoCosto(lotes, item.cantidad, item.precioUnitario)) bajo.push(i);
+    let restante = item.cantidad;
+    for (const l of lotes) {
+      if (restante <= 0) break;
+      const usa = Math.min(restante, l.cantidadDisponible);
+      l.cantidadDisponible -= usa;
+      restante -= usa;
+    }
+  });
+  return bajo;
 }
 
 /**
@@ -183,6 +207,59 @@ export async function crearVentaEnTx(tx: Prisma.TransactionClient, input: CrearV
 
   let total = 0;
 
+  // Antes de tocar nada: si algun precio queda bajo costo, se pide la
+  // autorizacion una sola vez para toda la nota.
+  let aprobadorBajoCosto: string | undefined;
+  const motivo = String(input.motivoAutorizacion ?? '').trim();
+  {
+    const lotesPorVariante = new Map<string, { costoUnitario: number; cantidadDisponible: number }[]>();
+    for (const varianteId of varianteIds) {
+      const lotes = await tx.loteInventario.findMany({
+        where: { varianteId, cantidadDisponible: { gt: 0 } },
+        orderBy: { fechaIngreso: 'asc' },
+      });
+      lotesPorVariante.set(
+        varianteId,
+        lotes.map((l) => ({ costoUnitario: Number(l.costoUnitario), cantidadDisponible: Number(l.cantidadDisponible) }))
+      );
+    }
+    const bajo = renglonesBajoCosto(input.items, lotesPorVariante);
+    if (bajo.length > 0) {
+      if (!motivo) throw new MotivoBajoCostoFaltanteError();
+      if (!input.autorizacion) throw new Error('crearVenta: falta el contexto de autorizacion');
+      const cliente = await tx.cliente.findUnique({ where: { id: input.clienteId }, select: { nombre: true } });
+      const renglones = [];
+      for (const i of bajo) {
+        const item = input.items[i];
+        const v = await tx.variante.findUniqueOrThrow({ where: { id: item.varianteId }, include: { producto: true } });
+        renglones.push({
+          producto: `${v.producto.nombre} ${v.marca}`,
+          cantidad: item.cantidad,
+          precioUnitario: item.precioUnitario,
+          precioLista: Number(v.precioVenta),
+          costoLote: lotesPorVariante.get(item.varianteId)?.[0]?.costoUnitario ?? null,
+        });
+      }
+      const fmt = (n: number) => n.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
+      aprobadorBajoCosto = await exigirAutorizacion(input.autorizacion, {
+        tipo: 'venta_bajo_costo',
+        exacta: {
+          clienteId: input.clienteId,
+          renglones: bajo.map((i) => ({
+            varianteId: input.items[i].varianteId,
+            cantidad: input.items[i].cantidad,
+            precioUnitario: input.items[i].precioUnitario,
+          })),
+        },
+        descripcion:
+          `Vender bajo costo a ${cliente?.nombre ?? 'cliente'}: ` +
+          renglones.map((r) => `${r.producto} ${r.cantidad} kg a ${fmt(r.precioUnitario)}/kg`).join('; ') +
+          `. Motivo: ${motivo}`,
+        detalle: { renglones, motivo },
+      });
+    }
+  }
+
   for (const item of input.items) {
     const variante = await tx.variante.findUniqueOrThrow({
       where: { id: item.varianteId },
@@ -204,30 +281,16 @@ export async function crearVentaEnTx(tx: Prisma.TransactionClient, input: CrearV
     }
 
     let cantidadRestante = item.cantidad;
-    let autorizadoPorIdResuelto: string | undefined; // el ID real, resuelto por telefono+pin
+    let autorizadoPorIdResuelto: string | undefined; // quien autorizo el precio bajo costo
 
     for (const lote of lotes) {
       if (cantidadRestante <= 0) break;
 
       const costoLote = Number(lote.costoUnitario);
 
-      // Si el precio ofrecido es menor al costo de ESTE lote especifico,
-      // se requiere autorizacion valida de un usuario real con permiso
-      // (se verifica su PIN, no solo que el campo venga presente).
+      // Renglon bajo costo: lleva quien lo autorizo (ya se reviso arriba).
       if (item.precioUnitario < costoLote) {
-        if (!item.autorizadoPorTelefono || !item.autorizadoPin || !item.motivoAutorizacion) {
-          throw new PrecioBajoCostoSinAutorizarError(item.varianteId);
-        }
-        if (!autorizadoPorIdResuelto) {
-          const idResuelto = await verificarAutorizadorPorTelefono(
-            item.autorizadoPorTelefono,
-            item.autorizadoPin
-          );
-          if (!idResuelto) {
-            throw new PrecioBajoCostoSinAutorizarError(item.varianteId);
-          }
-          autorizadoPorIdResuelto = idResuelto;
-        }
+        autorizadoPorIdResuelto = aprobadorBajoCosto;
       }
 
       const cantidadDeEsteLote = Math.min(
@@ -255,7 +318,7 @@ export async function crearVentaEnTx(tx: Prisma.TransactionClient, input: CrearV
         precioUnitario: item.precioUnitario,
         costoUnitarioSnapshot: costoLote,
         autorizadoPorId: autorizadoPorIdResuelto,
-        motivoAutorizacion: item.motivoAutorizacion,
+        motivoAutorizacion: autorizadoPorIdResuelto ? motivo : undefined,
         subtotal,
       });
 
@@ -438,14 +501,14 @@ export class VentaYaCanceladaError extends Error {
 export async function cancelarVenta(
   ventaId: string,
   solicitadoPorId: string,
-  autorizacion?: { telefono: string; pin: string }
+  ctx: ContextoAutorizacion
 ) {
   const ventaActual = await prisma.venta.findUniqueOrThrow({ where: { id: ventaId } });
   if (ventaActual.cancelada) {
     throw new VentaYaCanceladaError();
   }
 
-  const autorizadaPorId = await autorizarCancelacion([ventaActual.fecha], autorizacion);
+  const autorizadaPorId = await autorizarCancelacion([ventaActual.fecha], ctx, { objeto: 'nota', id: ventaActual.id, monto: Number(ventaActual.total), fecha: ventaActual.fecha });
 
   return prisma.$transaction(async (tx) => {
     // Se marca como cancelada PRIMERO, solo si todavia no lo estaba. El

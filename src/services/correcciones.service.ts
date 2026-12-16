@@ -1,5 +1,5 @@
 import { prisma } from '../prisma';
-import { verificarAutorizadorPorTelefono } from './auth.service';
+import { exigirAutorizacion, type ContextoAutorizacion } from './autorizacion';
 import { redondearCentavos } from '../utils/dinero';
 
 /**
@@ -8,17 +8,11 @@ import { redondearCentavos } from '../utils/dinero';
  * otro) o el costo por kg de un renglon de compra. Conservan fecha,
  * folio y pagos -- lo que no se puede con cancelar y volver a capturar.
  *
- * Siempre piden telefono+PIN de un administrador (o de alguien con
- * puedeAutorizar), sin importar el dia: cambian costos, inventario y
+ * Siempre necesitan autorizacion (services/autorizacion.ts), sin importar
+ * el dia: cambian costos, inventario y
  * utilidad hacia atras. Cada correccion queda en BitacoraSeguridad
  * (evento compra.corregida / venta.corregida) con el antes y despues.
  */
-
-export class AutorizacionCorreccionInvalidaError extends Error {
-  constructor() {
-    super('Corregir necesita el teléfono y PIN de un administrador.');
-  }
-}
 
 export class CorreccionInvalidaError extends Error {}
 
@@ -30,11 +24,41 @@ export class StockInsuficienteCorreccionError extends Error {
   }
 }
 
-async function resolverAutorizador(autorizacion?: { telefono: string; pin: string }) {
-  if (!autorizacion?.telefono || !autorizacion?.pin) throw new AutorizacionCorreccionInvalidaError();
-  const id = await verificarAutorizadorPorTelefono(autorizacion.telefono, autorizacion.pin);
-  if (!id) throw new AutorizacionCorreccionInvalidaError();
-  return id;
+async function nombreDeVariante(id: string) {
+  const v = await prisma.variante.findUnique({ where: { id }, include: { producto: true } });
+  return v ? `${v.producto.nombre} ${v.marca}` : 'otro producto';
+}
+
+/** Quien autoriza la correccion de un renglon de compra (el costo nuevo va en detalle: lo filtra Visibilidad). */
+async function autorizarCorreccionCompra(input: CorregirRenglonCompraInput, costoNuevo: number | undefined) {
+  const lote = await prisma.loteInventario.findUnique({
+    where: { id: input.loteId },
+    include: { variante: { include: { producto: true } }, compra: { include: { proveedor: true } } },
+  });
+  const actual = lote ? `${lote.variante.producto.nombre} ${lote.variante.marca}` : 'un renglón';
+  const cambios: string[] = [];
+  if (input.varianteId) cambios.push(`cambiar a ${await nombreDeVariante(input.varianteId)}`);
+  if (costoNuevo !== undefined) cambios.push('cambiar el costo por kg');
+  return exigirAutorizacion(input.autorizacion, {
+    tipo: 'correccion',
+    exacta: { compraId: input.compraId, loteId: input.loteId, varianteId: input.varianteId ?? null, costoUnitario: costoNuevo ?? null },
+    descripcion: `Corregir compra${lote?.compra?.proveedor ? ` de ${lote.compra.proveedor.nombre}` : ''}: ${actual} → ${cambios.join(' y ')}`,
+    detalle: { costoAnterior: lote ? Number(lote.costoUnitario) : null, costoNuevo: costoNuevo ?? null },
+  });
+}
+
+/** Quien autoriza cambiar el producto de un renglon de una nota. */
+async function autorizarCorreccionVenta(input: CorregirRenglonVentaInput) {
+  const item = await prisma.ventaItem.findUnique({
+    where: { id: input.ventaItemId },
+    include: { lote: { include: { variante: { include: { producto: true } } } }, venta: { include: { cliente: true } } },
+  });
+  const actual = item ? `${item.lote.variante.producto.nombre} ${item.lote.variante.marca}` : 'un renglón';
+  return exigirAutorizacion(input.autorizacion, {
+    tipo: 'correccion',
+    exacta: { ventaId: input.ventaId, ventaItemId: input.ventaItemId, varianteId: input.varianteId },
+    descripcion: `Corregir nota${item?.venta?.cliente ? ` de ${item.venta.cliente.nombre}` : ''}: ${actual} → ${await nombreDeVariante(input.varianteId)}`,
+  });
 }
 
 function nombreVariante(v: { marca: string; producto: { nombre: string } }) {
@@ -49,7 +73,7 @@ export interface CorregirRenglonCompraInput {
   varianteId?: string;
   costoUnitario?: number;
   solicitadoPorId: string;
-  autorizacion?: { telefono: string; pin: string };
+  autorizacion: ContextoAutorizacion;
 }
 
 /**
@@ -65,12 +89,11 @@ export interface CorregirRenglonCompraInput {
  *   compra queda con saldo pendiente.
  */
 export async function corregirRenglonCompra(input: CorregirRenglonCompraInput) {
-  const autorizadoPorId = await resolverAutorizador(input.autorizacion);
-
   const costoNuevo = input.costoUnitario === undefined ? undefined : redondearCentavos(Number(input.costoUnitario));
   if (costoNuevo !== undefined && (!Number.isFinite(costoNuevo) || costoNuevo < 0)) {
     throw new CorreccionInvalidaError('El costo por kg no es válido.');
   }
+  const autorizadoPorId = await autorizarCorreccionCompra(input, costoNuevo);
 
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Compra" WHERE id = ${input.compraId} FOR UPDATE`;
@@ -195,7 +218,7 @@ export interface CorregirRenglonVentaInput {
   ventaItemId: string;
   varianteId: string;
   solicitadoPorId: string;
-  autorizacion?: { telefono: string; pin: string };
+  autorizacion: ContextoAutorizacion;
 }
 
 /**
@@ -207,7 +230,7 @@ export interface CorregirRenglonVentaInput {
  * renglon se parte en varios y lo cobrado de el se reparte por kilos.
  */
 export async function corregirRenglonVenta(input: CorregirRenglonVentaInput) {
-  const autorizadoPorId = await resolverAutorizador(input.autorizacion);
+  const autorizadoPorId = await autorizarCorreccionVenta(input);
 
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Venta" WHERE id = ${input.ventaId} FOR UPDATE`;

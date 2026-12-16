@@ -1,3 +1,4 @@
+import type { ContextoAutorizacion } from './autorizacion';
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
@@ -508,7 +509,7 @@ export class PagoCompraYaCanceladoError extends Error {
 export async function cancelarPagoCompra(
   pagoId: string,
   solicitadoPorId: string,
-  autorizacion?: { telefono: string; pin: string }
+  ctx: ContextoAutorizacion
 ) {
   const pagoActual = await prisma.pagoCompra.findUniqueOrThrow({
     where: { id: pagoId },
@@ -519,7 +520,7 @@ export async function cancelarPagoCompra(
     throw new PagoCompraYaCanceladoError();
   }
 
-  const autorizadoPorId = await autorizarCancelacion([pagoActual.fecha], autorizacion);
+  const autorizadoPorId = await autorizarCancelacion([pagoActual.fecha], ctx, { objeto: 'pago a proveedor', id: pagoActual.id, monto: Number(pagoActual.monto), fecha: pagoActual.fecha });
 
   return prisma.$transaction(async (tx) => {
     if (!(await revertirPagoCompra(tx, pagoActual, solicitadoPorId, autorizadoPorId))) {
@@ -674,7 +675,7 @@ export async function pagosProveedorAgrupados(proveedorId: string) {
 export async function cancelarGrupoPagoCompra(
   grupoKey: string,
   solicitadoPorId: string,
-  autorizacion?: { telefono: string; pin: string }
+  ctx: ContextoAutorizacion
 ) {
   const pagos = await prisma.pagoCompra.findMany({
     where: { OR: [{ grupoPagoId: grupoKey }, { id: grupoKey, grupoPagoId: null }] },
@@ -686,7 +687,7 @@ export async function cancelarGrupoPagoCompra(
     throw new PagoCompraYaCanceladoError();
   }
 
-  const autorizadoPorId = await autorizarCancelacion(pagosActivos.map((p) => p.fecha), autorizacion);
+  const autorizadoPorId = await autorizarCancelacion(pagosActivos.map((p) => p.fecha), ctx, { objeto: 'pago a proveedor', id: grupoKey, monto: pagosActivos.reduce((acc, p) => acc + Number(p.monto), 0), fecha: pagosActivos[0].fecha });
 
   return prisma.$transaction(async (tx) => {
     let cancelados = 0;
@@ -976,14 +977,14 @@ export class CompraConMercanciaVendidaError extends Error {
 export async function cancelarCompra(
   compraId: string,
   solicitadoPorId: string,
-  autorizacion?: { telefono: string; pin: string }
+  ctx: ContextoAutorizacion
 ) {
   const compraActual = await prisma.compra.findUniqueOrThrow({ where: { id: compraId } });
   if (compraActual.cancelada) {
     throw new CompraYaCanceladaError();
   }
 
-  const autorizadaPorId = await autorizarCancelacion([compraActual.fecha], autorizacion);
+  const autorizadaPorId = await autorizarCancelacion([compraActual.fecha], ctx, { objeto: 'compra', id: compraActual.id, monto: Number(compraActual.total), fecha: compraActual.fecha });
 
   return prisma.$transaction(async (tx) => {
     // Se marca como cancelada PRIMERO, solo si todavia no lo estaba: si

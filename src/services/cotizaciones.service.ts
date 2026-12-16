@@ -1,3 +1,4 @@
+import type { ContextoAutorizacion } from './autorizacion';
 import { prisma } from '../prisma';
 import { crearVentaEnTx } from './ventas.service';
 
@@ -151,9 +152,8 @@ export async function confirmarCotizacion(
     vendedorId: string;
     esCredito: boolean;
     pagos?: { monto: number; metodoPago: string }[];
-    autorizadoPorTelefono?: string;
-    autorizadoPin?: string;
     motivoAutorizacion?: string;
+    autorizacion: ContextoAutorizacion;
     cargoDomicilio?: number;
   }
 ) {
@@ -178,13 +178,12 @@ export async function confirmarCotizacion(
       esCredito: datos.esCredito,
       pagos: datos.pagos,
       cargoDomicilio: datos.cargoDomicilio,
+      motivoAutorizacion: datos.motivoAutorizacion,
+      autorizacion: datos.autorizacion,
       items: cotizacion.items.map((i) => ({
         varianteId: i.varianteId,
         cantidad: Number(i.cantidad),
         precioUnitario: Number(i.precioUnitario),
-        autorizadoPorTelefono: datos.autorizadoPorTelefono,
-        autorizadoPin: datos.autorizadoPin,
-        motivoAutorizacion: datos.motivoAutorizacion,
       })),
     });
 

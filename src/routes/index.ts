@@ -22,6 +22,7 @@ import { router as prospectos } from './prospectos';
 import { router as pendientes } from './pendientes';
 import { router as push } from './push';
 import { router as cartera } from './cartera';
+import { router as autorizaciones } from './autorizaciones';
 
 export const router = Router();
 
@@ -39,6 +40,7 @@ router.use(requireAuth);
 // no tiene permiso. Va aqui para que ninguna ruta se lo pueda saltar.
 router.use(soloLoVisible);
 
+router.use(autorizaciones);
 router.use(admin);
 router.use(whatsapp);
 router.use(usuarios);

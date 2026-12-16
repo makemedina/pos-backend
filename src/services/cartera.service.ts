@@ -1,3 +1,4 @@
+import type { ContextoAutorizacion } from './autorizacion';
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
@@ -332,7 +333,7 @@ export async function pagosClienteAgrupados(clienteId: string) {
 export async function cancelarGrupoPago(
   grupoKey: string,
   solicitadoPorId: string,
-  autorizacion?: { telefono: string; pin: string }
+  ctx: ContextoAutorizacion
 ) {
   const pagos = await prisma.pagoVenta.findMany({
     where: { OR: [{ grupoPagoId: grupoKey }, { id: grupoKey, grupoPagoId: null }] },
@@ -344,7 +345,7 @@ export async function cancelarGrupoPago(
     throw new PagoYaCanceladoError();
   }
 
-  const autorizadoPorId = await autorizarCancelacion(pagosActivos.map((p) => p.fecha), autorizacion);
+  const autorizadoPorId = await autorizarCancelacion(pagosActivos.map((p) => p.fecha), ctx, { objeto: 'pago de cliente', id: grupoKey, monto: pagosActivos.reduce((acc, p) => acc + Number(p.monto), 0), fecha: pagosActivos[0].fecha });
 
   return prisma.$transaction(async (tx) => {
     let cancelados = 0;
@@ -762,7 +763,7 @@ export async function registrarPagoMultiNota(
 export async function cancelarPagoVenta(
   pagoId: string,
   solicitadoPorId: string,
-  autorizacion?: { telefono: string; pin: string }
+  ctx: ContextoAutorizacion
 ) {
   const pagoActual = await prisma.pagoVenta.findUniqueOrThrow({
     where: { id: pagoId },
@@ -773,7 +774,7 @@ export async function cancelarPagoVenta(
     throw new PagoYaCanceladoError();
   }
 
-  const autorizadoPorId = await autorizarCancelacion([pagoActual.fecha], autorizacion);
+  const autorizadoPorId = await autorizarCancelacion([pagoActual.fecha], ctx, { objeto: 'pago de cliente', id: pagoActual.id, monto: Number(pagoActual.monto), fecha: pagoActual.fecha });
 
   return prisma.$transaction(async (tx) => {
     const revertido = await revertirPagoVenta(tx, pagoActual, solicitadoPorId, autorizadoPorId);

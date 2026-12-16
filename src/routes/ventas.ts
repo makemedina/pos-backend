@@ -1,12 +1,12 @@
 // Ventas y cotizaciones.
 // Se monta en routes/index.ts (despues de pedir sesion, salvo entrada.ts).
 import { Router } from 'express';
-import { CancelacionRequiereAutorizacionError } from '../services/cancelaciones';
+import { contextoDe, responderSiFaltaAutorizacion } from '../services/autorizacion';
 import {
   crearVenta,
   calcularUtilidadVenta,
   StockInsuficienteError,
-  PrecioBajoCostoSinAutorizarError,
+  MotivoBajoCostoFaltanteError,
   ClienteSinCreditoError,
   CargoDomicilioInvalidoError,
   cancelarVenta,
@@ -51,15 +51,16 @@ router.post('/ventas/revisar-precio', async (req, res) => {
 router.post('/ventas', async (req, res) => {
   try {
     // vendedorId ya no viene del body: siempre es quien esta logueado.
-    const resultado = await crearVenta({ ...req.body, vendedorId: req.usuario!.id });
+    const resultado = await crearVenta({ ...req.body, vendedorId: req.usuario!.id, autorizacion: contextoDe(req) });
     res.status(201).json(resultado);
   } catch (err) {
     if (err instanceof StockInsuficienteError) {
       return res.status(409).json({ error: err.message, code: 'STOCK_INSUFICIENTE' });
     }
-    if (err instanceof PrecioBajoCostoSinAutorizarError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION' });
+    if (err instanceof MotivoBajoCostoFaltanteError) {
+      return res.status(400).json({ error: err.message, code: 'MOTIVO_REQUERIDO' });
     }
+    if (await responderSiFaltaAutorizacion(res, err)) return;
     if (err instanceof CargoDomicilioInvalidoError) {
       return res.status(400).json({ error: err.message, code: 'CARGO_DOMICILIO_INVALIDO' });
     }
@@ -111,7 +112,7 @@ router.get('/cotizaciones/:id', async (req, res) => {
 
 router.post('/cotizaciones/:id/confirmar', async (req, res) => {
   try {
-    const resultado = await confirmarCotizacion(req.params.id, { ...req.body, vendedorId: req.usuario!.id });
+    const resultado = await confirmarCotizacion(req.params.id, { ...req.body, vendedorId: req.usuario!.id, autorizacion: contextoDe(req) });
     res.status(201).json(resultado);
   } catch (err) {
     if (err instanceof CotizacionYaResueltaError) {
@@ -120,9 +121,10 @@ router.post('/cotizaciones/:id/confirmar', async (req, res) => {
     if (err instanceof StockInsuficienteError) {
       return res.status(409).json({ error: err.message, code: 'STOCK_INSUFICIENTE' });
     }
-    if (err instanceof PrecioBajoCostoSinAutorizarError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION' });
+    if (err instanceof MotivoBajoCostoFaltanteError) {
+      return res.status(400).json({ error: err.message, code: 'MOTIVO_REQUERIDO' });
     }
+    if (await responderSiFaltaAutorizacion(res, err)) return;
     if (err instanceof CargoDomicilioInvalidoError) {
       return res.status(400).json({ error: err.message, code: 'CARGO_DOMICILIO_INVALIDO' });
     }
@@ -171,20 +173,17 @@ router.get('/ventas/:id', async (req, res) => {
 // sensible (afecta inventario y cartera), solo el administrador puede hacerla.
 router.post('/ventas/:id/cancelar', async (req, res) => {
   try {
-    const { telefono, pin } = req.body || {};
     const venta = await cancelarVenta(
       req.params.id,
       req.usuario!.id,
-      telefono && pin ? { telefono, pin } : undefined
+      contextoDe(req)
     );
     res.json(venta);
   } catch (err) {
     if (err instanceof VentaYaCanceladaError) {
       return res.status(409).json({ error: err.message, code: 'VENTA_YA_CANCELADA' });
     }
-    if (err instanceof CancelacionRequiereAutorizacionError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION', motivo: err.motivo });
-    }
+    if (await responderSiFaltaAutorizacion(res, err)) return;
     console.error(err);
     res.status(500).json({ error: 'Error al cancelar la venta' });
   }

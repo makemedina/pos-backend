@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CancelacionRequiereAutorizacionError, esMismoDia, motivoParaPedirPin } from './cancelaciones';
+import { describirCancelacion, esMismoDia, motivoParaPedirPin } from './cancelaciones';
 
 const ahora = new Date(2026, 11, 15, 18, 30);
 const hoyTemprano = new Date(2026, 11, 15, 8, 0);
@@ -32,9 +32,12 @@ describe('esMismoDia', () => {
   });
 });
 
-describe('CancelacionRequiereAutorizacionError', () => {
-  it('el mensaje dice por que se pide el PIN', () => {
-    expect(new CancelacionRequiereAutorizacionError('corte_cerrado').message).toMatch(/corte de hoy ya se cerró/);
-    expect(new CancelacionRequiereAutorizacionError('pin_invalido').message).toMatch(/no son válidos/);
+describe('describirCancelacion', () => {
+  it('quien aprueba lee que se cancela, de que dia, por cuanto y por que pide permiso', () => {
+    const texto = describirCancelacion({ objeto: 'nota', id: 'v1', monto: 1234.5, fecha: ayerTarde }, 'dia_anterior');
+    expect(texto).toMatch(/^Cancelar nota del 14 dic/);
+    expect(texto).toMatch(/1,234\.50/);
+    expect(texto).toMatch(/día anterior/);
+    expect(describirCancelacion({ objeto: 'gasto', id: 'g1', monto: 10, fecha: hoyTemprano }, 'corte_cerrado')).toMatch(/corte de hoy ya se cerró/);
   });
 });

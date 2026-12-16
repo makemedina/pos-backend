@@ -1,5 +1,5 @@
 import { prisma } from '../prisma';
-import { verificarAutorizadorPorTelefono } from './auth.service';
+import { exigirAutorizacion, type ContextoAutorizacion } from './autorizacion';
 import { fechaLocalDesdeString } from '../utils/fecha';
 
 // A partir de cuantos dias en stock un lote se considera critico (viejo).
@@ -8,25 +8,19 @@ export const DIAS_CRITICO_ANTIGUEDAD = 15;
 interface CrearAjusteInput {
   loteId: string;
   solicitadoPorId: string;
-  autorizadoPorTelefono: string; // telefono del autorizador (mas facil de dictar que un ID)
-  autorizadoPin: string;         // PIN de ese usuario, se valida contra su hash real
+  autorizacion: ContextoAutorizacion;
   tipo: 'merma' | 'correccion_positiva' | 'correccion_negativa';
   cantidad: number; // siempre positivo, el "tipo" define si suma o resta
   motivo: string;
 }
 
 /**
- * Registra un ajuste manual de inventario. Requiere autorizadoPorTelefono +
- * autorizadoPin, y ambos se verifican aqui mismo contra un usuario real
+ * Registra un ajuste manual de inventario. Necesita autorizacion
+ * (services/autorizacion.ts) de un usuario real
  * con el switch puedeAutorizar (o rol administrador) -- antes este
  * servicio confiaba en que "ya se habia autorizado en otro lado", pero
  * no existia ningun lugar donde eso realmente se verificara.
  */
-export class AutorizacionInvalidaError extends Error {
-  constructor() {
-    super('Autorizacion invalida: el telefono no corresponde a un autorizador, o el PIN no coincide');
-  }
-}
 
 /**
  * Lista los lotes de una variante, mas reciente primero, para que el
@@ -81,13 +75,22 @@ export class StockInsuficienteParaAjusteError extends Error {
 }
 
 export async function crearAjusteInventario(input: CrearAjusteInput) {
-  const autorizadoPorId = await verificarAutorizadorPorTelefono(
-    input.autorizadoPorTelefono,
-    input.autorizadoPin
-  );
-  if (!autorizadoPorId) {
-    throw new AutorizacionInvalidaError();
-  }
+  const lote = await prisma.loteInventario.findUnique({
+    where: { id: input.loteId },
+    include: { variante: { include: { producto: true } } },
+  });
+  const nombre = lote ? `${lote.variante.producto.nombre} ${lote.variante.marca}` : 'un lote';
+  const QUE: Record<CrearAjusteInput['tipo'], string> = {
+    merma: 'Merma',
+    correccion_positiva: 'Ajuste a favor',
+    correccion_negativa: 'Ajuste en contra',
+  };
+  const autorizadoPorId = await exigirAutorizacion(input.autorizacion, {
+    tipo: 'ajuste_inventario',
+    exacta: { loteId: input.loteId, tipo: input.tipo, cantidad: Number(input.cantidad), motivo: input.motivo },
+    descripcion: `${QUE[input.tipo] ?? 'Ajuste'} de ${nombre}: ${Number(input.cantidad)} kg. Motivo: ${input.motivo}`,
+    detalle: { costoLote: lote ? Number(lote.costoUnitario) : null },
+  });
 
   return prisma.$transaction(async (tx) => {
     const lote = await tx.loteInventario.findUniqueOrThrow({

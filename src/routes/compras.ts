@@ -1,7 +1,7 @@
 // Compras a proveedores y sus pagos.
 // Se monta en routes/index.ts (despues de pedir sesion, salvo entrada.ts).
 import { Router } from 'express';
-import { CancelacionRequiereAutorizacionError } from '../services/cancelaciones';
+import { contextoDe, responderSiFaltaAutorizacion } from '../services/autorizacion';
 import { crearCompra,registrarPagoCompra,registrarPagoMultiCompra,facturasPendientes,pagosCompra,cancelarPagoCompra,pagosProveedorAgrupados,cancelarGrupoPagoCompra,obtenerDetalleCompra,listarHistorialCompras,cancelarCompra,corregirCompraAContadoCredito,proveedoresConSaldoAFavor,SaldoAFavorProveedorInsuficienteError,SaldoAFavorProveedorYaUsadoError,subirFotoFacturaCompra,descargarFotoFacturaCompra,CompraYaCanceladaError,CompraConMercanciaVendidaError,MontoPagoCompraInvalidoError,CompraNoEsDeHoyError,CorteYaHechoError,PagoCompraYaCanceladoError,ComprobantePagoCompraRequeridoError,obtenerPagoCompraPorId } from '../services/compras.service';
 import {
   subirFotoComprobantePago,
@@ -206,11 +206,10 @@ router.get('/compras/:id', requierePermiso('puedeVerCostos'), async (req, res) =
 
 router.post('/compras/:id/cancelar', async (req, res) => {
   try {
-    const { telefono, pin } = req.body || {};
     const compra = await cancelarCompra(
       req.params.id,
       req.usuario!.id,
-      telefono && pin ? { telefono, pin } : undefined
+      contextoDe(req)
     );
     res.json(compra);
   } catch (err) {
@@ -220,9 +219,7 @@ router.post('/compras/:id/cancelar', async (req, res) => {
     if (err instanceof CompraConMercanciaVendidaError) {
       return res.status(409).json({ error: err.message, code: 'MERCANCIA_YA_VENDIDA' });
     }
-    if (err instanceof CancelacionRequiereAutorizacionError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION', motivo: err.motivo });
-    }
+    if (await responderSiFaltaAutorizacion(res, err)) return;
     if (err instanceof SaldoAFavorProveedorYaUsadoError) {
       return res.status(409).json({ error: err.message, code: 'SALDO_FAVOR_YA_USADO' });
     }
@@ -291,20 +288,17 @@ router.get('/proveedores/:proveedorId/pagos', requierePermiso('puedeVerCarteraGe
 
 router.post('/compras/grupos-pago/:grupoKey/cancelar', requierePermiso('puedeRegistrarCompras'), async (req, res) => {
   try {
-    const { telefono, pin } = req.body || {};
     const resultado = await cancelarGrupoPagoCompra(
       req.params.grupoKey,
       req.usuario!.id,
-      telefono && pin ? { telefono, pin } : undefined
+      contextoDe(req)
     );
     res.json(resultado);
   } catch (err) {
     if (err instanceof PagoCompraYaCanceladoError) {
       return res.status(409).json({ error: err.message, code: 'PAGO_YA_CANCELADO' });
     }
-    if (err instanceof CancelacionRequiereAutorizacionError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION', motivo: err.motivo });
-    }
+    if (await responderSiFaltaAutorizacion(res, err)) return;
     if (err instanceof SaldoAFavorProveedorYaUsadoError) {
       return res.status(409).json({ error: err.message, code: 'SALDO_FAVOR_YA_USADO' });
     }
@@ -315,20 +309,17 @@ router.post('/compras/grupos-pago/:grupoKey/cancelar', requierePermiso('puedeReg
 
 router.post('/compras/:compraId/pagos/:pagoId/cancelar', requierePermiso('puedeRegistrarCompras'), async (req, res) => {
   try {
-    const { telefono, pin } = req.body || {};
     const pago = await cancelarPagoCompra(
       req.params.pagoId,
       req.usuario!.id,
-      telefono && pin ? { telefono, pin } : undefined
+      contextoDe(req)
     );
     res.json(pago);
   } catch (err) {
     if (err instanceof PagoCompraYaCanceladoError) {
       return res.status(409).json({ error: err.message, code: 'PAGO_YA_CANCELADO' });
     }
-    if (err instanceof CancelacionRequiereAutorizacionError) {
-      return res.status(403).json({ error: err.message, code: 'REQUIERE_AUTORIZACION', motivo: err.motivo });
-    }
+    if (await responderSiFaltaAutorizacion(res, err)) return;
     if (err instanceof SaldoAFavorProveedorYaUsadoError) {
       return res.status(409).json({ error: err.message, code: 'SALDO_FAVOR_YA_USADO' });
     }

@@ -1,29 +1,22 @@
 import { prisma } from '../prisma';
-import { verificarAutorizadorPorTelefono } from './auth.service';
+import { exigirAutorizacion, type ContextoAutorizacion } from './autorizacion';
+import { redondearCentavos } from '../utils/dinero';
 
-// Cancelaciones: la regla de cuando cancelar algo pide el telefono y PIN
-// de un administrador. La usan ventas, compras, pagos de clientes, pagos a
-// proveedores, gastos y depositos.
+// Cancelaciones: la regla de cuando cancelar algo necesita autorizacion de
+// un administrador (services/autorizacion.ts). La usan ventas, compras,
+// pagos de clientes, pagos a proveedores, gastos y depositos.
 //
 //  - De hoy y con el corte de hoy abierto: se cancela libre.
-//  - De un dia anterior: pide PIN.
-//  - De hoy pero el corte de hoy ya se cerro (completado): pide PIN,
-//    porque cancelar cambiaria un corte que ya se cuadro.
+//  - De un dia anterior: necesita autorizacion.
+//  - De hoy pero el corte de hoy ya se cerro (completado): necesita
+//    autorizacion, porque cancelar cambiaria un corte que ya se cuadro.
 
 export type MotivoAutorizacion = 'dia_anterior' | 'corte_cerrado';
 
-const MENSAJES: Record<MotivoAutorizacion | 'pin_invalido', string> = {
-  dia_anterior: 'Es de un día anterior: se necesita el teléfono y PIN de un administrador para cancelarlo.',
-  corte_cerrado: 'El corte de hoy ya se cerró: se necesita el teléfono y PIN de un administrador para cancelarlo.',
-  pin_invalido: 'El teléfono o PIN del administrador no son válidos.',
+const POR_QUE: Record<MotivoAutorizacion, string> = {
+  dia_anterior: 'es de un día anterior',
+  corte_cerrado: 'el corte de hoy ya se cerró',
 };
-
-/** Se responde con code REQUIERE_AUTORIZACION; el mensaje dice por que. */
-export class CancelacionRequiereAutorizacionError extends Error {
-  constructor(public motivo: MotivoAutorizacion | 'pin_invalido') {
-    super(MENSAJES[motivo]);
-  }
-}
 
 export function esMismoDia(fecha: Date, referencia: Date) {
   return (
@@ -40,15 +33,30 @@ export function motivoParaPedirPin(fechas: Date[], ahora: Date, corteDeHoyCerrad
   return null;
 }
 
+/** Que se quiere cancelar, para la solicitud que ve quien aprueba. */
+export interface QueSeCancela {
+  objeto: 'nota' | 'compra' | 'gasto' | 'depósito' | 'pago de cliente' | 'pago a proveedor';
+  id: string;
+  monto: number;
+  fecha: Date;
+}
+
+export function describirCancelacion(que: QueSeCancela, motivo: MotivoAutorizacion) {
+  const fecha = que.fecha.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
+  const monto = redondearCentavos(que.monto).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
+  return `Cancelar ${que.objeto} del ${fecha} por ${monto} (${POR_QUE[motivo]})`;
+}
+
 /**
  * Revisa si se puede cancelar algo con estas fechas (una, o varias si es
- * un grupo de pagos). Regresa el id del administrador que autorizo, o null
- * si no hizo falta. Lanza CancelacionRequiereAutorizacionError si falta el
- * PIN o no es valido.
+ * un grupo de pagos). Regresa el id de quien autorizo, o null si no hizo
+ * falta. Si hace falta y no hay, lanza AutorizacionNecesariaError (la ruta
+ * crea la solicitud y avisa).
  */
 export async function autorizarCancelacion(
   fechas: Date[],
-  autorizacion?: { telefono: string; pin: string }
+  ctx: ContextoAutorizacion,
+  que: QueSeCancela
 ): Promise<string | null> {
   const ahora = new Date();
   const inicioHoy = new Date(ahora);
@@ -56,8 +64,9 @@ export async function autorizarCancelacion(
   const corte = await prisma.corteCaja.findUnique({ where: { fecha: inicioHoy }, select: { completadoEn: true } });
   const motivo = motivoParaPedirPin(fechas, ahora, !!corte?.completadoEn);
   if (!motivo) return null;
-  if (!autorizacion) throw new CancelacionRequiereAutorizacionError(motivo);
-  const autorizadoPorId = await verificarAutorizadorPorTelefono(autorizacion.telefono, autorizacion.pin);
-  if (!autorizadoPorId) throw new CancelacionRequiereAutorizacionError('pin_invalido');
-  return autorizadoPorId;
+  return exigirAutorizacion(ctx, {
+    tipo: 'cancelacion',
+    exacta: { objeto: que.objeto, id: que.id },
+    descripcion: describirCancelacion(que, motivo),
+  });
 }
