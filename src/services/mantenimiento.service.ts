@@ -146,7 +146,7 @@ export async function listarMantenimientos(automovilId: string) {
   return prisma.mantenimientoAutomovil.findMany({
     where: { automovilId },
     orderBy: [{ fecha: 'desc' }, { creadoEn: 'desc' }],
-    include: { registradoPor: { select: { id: true, nombre: true } } },
+    include: { registradoPor: { select: { id: true, nombre: true } }, taller: true },
   });
 }
 
@@ -208,6 +208,58 @@ export async function evaluarAlertasAutomovil(automovilId: string): Promise<void
   }
 }
 
+// ---------- talleres ----------
+
+export async function listarTalleres(incluirInactivos = false) {
+  return prisma.tallerMantenimiento.findMany({
+    where: incluirInactivos ? {} : { activo: true },
+    orderBy: [{ activo: 'desc' }, { nombre: 'asc' }],
+  });
+}
+
+export async function crearTaller(datos: { nombre?: unknown; telefono?: unknown; direccion?: unknown }) {
+  const nombre = typeof datos.nombre === 'string' ? datos.nombre.trim() : '';
+  if (!nombre) throw new MantenimientoInvalidoError('Escribe el nombre del taller o proveedor.');
+  const duplicado = await prisma.tallerMantenimiento.findFirst({
+    where: { nombre: { equals: nombre, mode: 'insensitive' } },
+  });
+  if (duplicado) {
+    if (duplicado.activo) throw new MantenimientoInvalidoError(`Ya existe el taller "${duplicado.nombre}".`);
+    return prisma.tallerMantenimiento.update({ where: { id: duplicado.id }, data: { activo: true } });
+  }
+  return prisma.tallerMantenimiento.create({
+    data: {
+      nombre,
+      telefono: typeof datos.telefono === 'string' && datos.telefono.trim() ? datos.telefono.trim() : null,
+      direccion: typeof datos.direccion === 'string' && datos.direccion.trim() ? datos.direccion.trim() : null,
+    },
+  });
+}
+
+/** Solo administrador (ver ruta). Desactivar un taller lo oculta de nuevos servicios. */
+export async function actualizarTaller(
+  id: string,
+  cambios: { nombre?: unknown; telefono?: unknown; direccion?: unknown; activo?: unknown }
+) {
+  const data: Record<string, unknown> = {};
+  if (cambios.nombre !== undefined) {
+    const nombre = typeof cambios.nombre === 'string' ? cambios.nombre.trim() : '';
+    if (!nombre) throw new MantenimientoInvalidoError('El nombre del taller no puede ir vacío.');
+    data.nombre = nombre;
+  }
+  if (cambios.telefono !== undefined) {
+    data.telefono = typeof cambios.telefono === 'string' && cambios.telefono.trim() ? cambios.telefono.trim() : null;
+  }
+  if (cambios.direccion !== undefined) {
+    data.direccion = typeof cambios.direccion === 'string' && cambios.direccion.trim() ? cambios.direccion.trim() : null;
+  }
+  if (cambios.activo !== undefined) {
+    if (typeof cambios.activo !== 'boolean') throw new MantenimientoInvalidoError('Valor inválido para activo.');
+    data.activo = cambios.activo;
+  }
+  return prisma.tallerMantenimiento.update({ where: { id }, data });
+}
+
 // ---------- registros ----------
 
 export class MantenimientoInvalidoError extends Error {}
@@ -223,8 +275,9 @@ export interface EntradaMantenimiento {
   tipo: string;
   descripcion: string;
   kilometraje?: number | null;
-  costo?: number | null;
-  proveedor?: string | null;
+  costo: number | string;
+  tallerId: string;
+  notas?: string | null;
 }
 
 function validarKilometrajeOpcional(valor: unknown, nombre: string): number | null {
@@ -243,10 +296,24 @@ function validarTipo(tipo: unknown): TipoMantenimiento {
   return tipo as TipoMantenimiento;
 }
 
-function validarCosto(valor: unknown): number {
-  const costo = valor == null || valor === '' ? 0 : Number(valor);
+/** El costo es obligatorio: 0 se acepta (servicio de garantia), vacio no. */
+function validarCostoObligatorio(valor: unknown): number {
+  if (valor === undefined || valor === null || (typeof valor === 'string' && valor.trim() === '')) {
+    throw new MantenimientoInvalidoError('Escribe el costo del servicio (0 si fue de garantía).');
+  }
+  const costo = Number(valor);
   if (!Number.isFinite(costo) || costo < 0) throw new MantenimientoInvalidoError('El costo no puede ser negativo.');
   return redondearCentavos(costo);
+}
+
+function validarDescripcion(valor: unknown): string {
+  const texto = typeof valor === 'string' ? valor.trim() : '';
+  if (!texto) throw new MantenimientoInvalidoError('Describe el servicio realizado.');
+  return texto;
+}
+
+function textoOpcional(valor: unknown): string | null {
+  return typeof valor === 'string' && valor.trim() ? valor.trim() : null;
 }
 
 /** Menor y mayor se cuentan por kilometraje: son obligatorios. */
@@ -254,17 +321,30 @@ export function kilometrajeRequeridoPara(tipo: TipoMantenimiento): boolean {
   return tipo === 'menor' || tipo === 'mayor';
 }
 
-/** Registra un servicio. Si trae kilometraje, sube el odometro (nunca lo baja). */
-export async function crearMantenimiento(entrada: EntradaMantenimiento, registradoPorId: string) {
+/** Valida y normaliza un servicio nuevo. Funcion pura (sin base de datos). */
+export function validarServicio(entrada: EntradaMantenimiento) {
   const tipo = validarTipo(entrada.tipo);
-  if (!entrada.descripcion?.trim()) throw new MantenimientoInvalidoError('Describe el servicio realizado.');
+  const descripcion = validarDescripcion(entrada.descripcion);
   const kilometraje = validarKilometrajeOpcional(entrada.kilometraje, 'El kilometraje');
   if (kilometrajeRequeridoPara(tipo) && kilometraje == null) {
     throw new MantenimientoInvalidoError('Escribe el kilometraje al que se hizo el servicio.');
   }
-  const costo = validarCosto(entrada.costo);
+  const costo = validarCostoObligatorio(entrada.costo);
+  if (!entrada.tallerId || typeof entrada.tallerId !== 'string') {
+    throw new MantenimientoInvalidoError('Elige el taller o proveedor del servicio.');
+  }
+  return { tipo, descripcion, kilometraje, costo, notas: textoOpcional(entrada.notas) };
+}
+
+/** Registra un servicio. Si trae kilometraje, sube el odometro (nunca lo baja). */
+export async function crearMantenimiento(entrada: EntradaMantenimiento, registradoPorId: string) {
+  const { tipo, descripcion, kilometraje, costo, notas } = validarServicio(entrada);
 
   const registro = await prisma.$transaction(async (tx) => {
+    const taller = await tx.tallerMantenimiento.findUnique({ where: { id: entrada.tallerId } });
+    if (!taller || !taller.activo) {
+      throw new MantenimientoInvalidoError('Ese taller no está en el catálogo. Elige uno de la lista.');
+    }
     const auto = await tx.automovil.findUniqueOrThrow({ where: { id: entrada.automovilId } });
     if (kilometraje != null && kilometraje > auto.kilometraje) {
       await tx.automovil.update({ where: { id: auto.id }, data: { kilometraje } });
@@ -274,13 +354,15 @@ export async function crearMantenimiento(entrada: EntradaMantenimiento, registra
         automovilId: entrada.automovilId,
         fecha: entrada.fecha ?? new Date(),
         tipo,
-        descripcion: entrada.descripcion.trim(),
+        descripcion,
         kilometraje,
         costo,
-        proveedor: entrada.proveedor?.trim() || null,
+        proveedor: taller.nombre,
+        tallerId: taller.id,
+        notas,
         registradoPorId,
       },
-      include: { registradoPor: { select: { id: true, nombre: true } } },
+      include: { registradoPor: { select: { id: true, nombre: true } }, taller: true },
     });
   });
 
@@ -291,29 +373,40 @@ export async function crearMantenimiento(entrada: EntradaMantenimiento, registra
 /** Solo administrador (ver ruta). Corrige un registro ya hecho. */
 export async function actualizarMantenimiento(
   id: string,
-  cambios: { tipo?: string; descripcion?: string; fecha?: Date; kilometraje?: unknown; costo?: unknown; proveedor?: string | null }
+  cambios: {
+    tipo?: string;
+    descripcion?: string;
+    fecha?: Date;
+    kilometraje?: unknown;
+    costo?: unknown;
+    tallerId?: string;
+    notas?: string | null;
+  }
 ) {
   const actual = await prisma.mantenimientoAutomovil.findUniqueOrThrow({ where: { id } });
   const data: Record<string, unknown> = {};
   const tipo = cambios.tipo !== undefined ? validarTipo(cambios.tipo) : (actual.tipo as TipoMantenimiento);
   if (cambios.tipo !== undefined) data.tipo = tipo;
-  if (cambios.descripcion !== undefined) {
-    if (!cambios.descripcion.trim()) throw new MantenimientoInvalidoError('Describe el servicio realizado.');
-    data.descripcion = cambios.descripcion.trim();
-  }
+  if (cambios.descripcion !== undefined) data.descripcion = validarDescripcion(cambios.descripcion);
   if (cambios.fecha !== undefined) data.fecha = cambios.fecha;
   if (cambios.kilometraje !== undefined) data.kilometraje = validarKilometrajeOpcional(cambios.kilometraje, 'El kilometraje');
   const kmFinal = data.kilometraje !== undefined ? (data.kilometraje as number | null) : actual.kilometraje;
   if (kilometrajeRequeridoPara(tipo) && kmFinal == null) {
     throw new MantenimientoInvalidoError('Escribe el kilometraje al que se hizo el servicio.');
   }
-  if (cambios.costo !== undefined) data.costo = validarCosto(cambios.costo);
-  if (cambios.proveedor !== undefined) data.proveedor = cambios.proveedor?.trim() || null;
+  if (cambios.costo !== undefined) data.costo = validarCostoObligatorio(cambios.costo);
+  if (cambios.tallerId !== undefined) {
+    const taller = await prisma.tallerMantenimiento.findUnique({ where: { id: cambios.tallerId } });
+    if (!taller || !taller.activo) throw new MantenimientoInvalidoError('Ese taller no está en el catálogo.');
+    data.tallerId = taller.id;
+    data.proveedor = taller.nombre;
+  }
+  if (cambios.notas !== undefined) data.notas = textoOpcional(cambios.notas);
 
   const registro = await prisma.mantenimientoAutomovil.update({
     where: { id },
     data,
-    include: { registradoPor: { select: { id: true, nombre: true } } },
+    include: { registradoPor: { select: { id: true, nombre: true } }, taller: true },
   });
   await evaluarAlertasAutomovil(actual.automovilId);
   return registro;

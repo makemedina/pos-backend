@@ -76,3 +76,38 @@ describe('kilometrajeRequeridoPara', () => {
     expect(kilometrajeRequeridoPara('correctivo')).toBe(false);
   });
 });
+
+import { validarServicio } from './mantenimiento.service';
+
+const base = { automovilId: 'a1', tipo: 'menor', descripcion: 'Cambio de aceite y filtro', kilometraje: 10000, costo: 850, tallerId: 't1' };
+
+describe('validarServicio (campos obligatorios)', () => {
+  it('servicio completo pasa y normaliza las notas', () => {
+    const v = validarServicio({ ...base, notas: '  Filtro Fram, aceite 5W-30  ' });
+    expect(v.costo).toBe(850);
+    expect(v.notas).toBe('Filtro Fram, aceite 5W-30');
+  });
+
+  it('sin taller: error', () => {
+    expect(() => validarServicio({ ...base, tallerId: '' })).toThrow(/taller/);
+  });
+
+  it('sin descripcion: error', () => {
+    expect(() => validarServicio({ ...base, descripcion: '   ' })).toThrow(/Describe/);
+  });
+
+  it('sin costo: error; costo 0 (garantia) si se acepta', () => {
+    expect(() => validarServicio({ ...base, costo: '' })).toThrow(/costo/);
+    expect(() => validarServicio({ ...base, costo: undefined as any })).toThrow(/costo/);
+    expect(validarServicio({ ...base, costo: 0 }).costo).toBe(0);
+  });
+
+  it('costo negativo: error', () => {
+    expect(() => validarServicio({ ...base, costo: -5 })).toThrow(/negativo/);
+  });
+
+  it('menor sin kilometraje: error; correctivo sin kilometraje si pasa', () => {
+    expect(() => validarServicio({ ...base, kilometraje: null })).toThrow(/kilometraje/);
+    expect(validarServicio({ ...base, tipo: 'correctivo', kilometraje: null }).kilometraje).toBeNull();
+  });
+});

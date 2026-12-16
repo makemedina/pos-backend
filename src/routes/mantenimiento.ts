@@ -9,11 +9,41 @@ import {
   crearMantenimiento,
   actualizarMantenimiento,
   registrarKilometraje,
+  listarTalleres,
+  crearTaller,
+  actualizarTaller,
   MantenimientoInvalidoError,
   KilometrajeMenorError,
 } from '../services/mantenimiento.service';
 
 export const router = Router();
+
+// Catalogo de talleres: cualquiera lo consulta y da de alta uno nuevo; solo el
+// administrador lo edita o lo desactiva.
+router.get('/talleres', async (req, res) => {
+  try {
+    const todos = req.query.todos === '1' && req.usuario?.rolBase === 'administrador';
+    res.json(await listarTalleres(todos));
+  } catch (err) {
+    responderError(res, err, 'Error al listar los talleres');
+  }
+});
+
+router.post('/talleres', async (req, res) => {
+  try {
+    res.status(201).json(await crearTaller(req.body || {}));
+  } catch (err) {
+    responderError(res, err, 'Error al agregar el taller');
+  }
+});
+
+router.put('/talleres/:id', requiereAdmin, async (req, res) => {
+  try {
+    res.json(await actualizarTaller(String(req.params.id), req.body || {}));
+  } catch (err) {
+    responderError(res, err, 'Error al editar el taller');
+  }
+});
 
 function responderError(res: any, err: unknown, mensajeGenerico: string) {
   if (err instanceof MantenimientoInvalidoError || err instanceof KilometrajeMenorError) {
@@ -55,7 +85,8 @@ router.post('/mantenimientos', async (req, res) => {
         descripcion: b.descripcion,
         kilometraje: b.kilometraje,
         costo: b.costo,
-        proveedor: b.proveedor,
+        tallerId: b.tallerId,
+        notas: b.notas,
       },
       req.usuario!.id
     );
@@ -74,7 +105,8 @@ router.put('/mantenimientos/:id', requiereAdmin, async (req, res) => {
       fecha: aFecha(b.fecha),
       kilometraje: b.kilometraje,
       costo: b.costo,
-      proveedor: b.proveedor,
+      tallerId: b.tallerId,
+      notas: b.notas,
     });
     res.json(registro);
   } catch (err) {

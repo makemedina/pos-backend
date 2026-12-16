@@ -578,18 +578,21 @@ model Automovil {
 // registrado aqui (ver mantenimiento.service.ts).
 // El costo es informativo: no mueve caja ni banco (si se pago, va tambien como gasto).
 model MantenimientoAutomovil {
-  id              String    @id @default(uuid())
+  id              String               @id @default(uuid())
   automovilId     String
-  automovil       Automovil @relation(fields: [automovilId], references: [id])
+  automovil       Automovil            @relation(fields: [automovilId], references: [id])
   fecha           DateTime
   tipo            String // "menor" (cada 5,000 km), "mayor" (cada 15,000 km) o "correctivo"
   descripcion     String
   kilometraje     Int?
-  costo           Decimal   @default(0) @db.Decimal(12, 2)
+  costo           Decimal              @default(0) @db.Decimal(12, 2)
   proveedor       String?
+  tallerId        String?
+  taller          TallerMantenimiento? @relation(fields: [tallerId], references: [id])
+  notas           String?
   registradoPorId String
-  registradoPor   Usuario   @relation("RegistraMantenimiento", fields: [registradoPorId], references: [id])
-  creadoEn        DateTime  @default(now())
+  registradoPor   Usuario              @relation("RegistraMantenimiento", fields: [registradoPorId], references: [id])
+  creadoEn        DateTime             @default(now())
 
   @@index([automovilId, fecha])
 }
@@ -966,4 +969,17 @@ model SolicitudAutorizacion {
 
   @@index([estado, creadaEn])
   @@index([solicitadoPorId, huella])
+}
+
+// Catalogo de talleres y proveedores de servicio de los vehiculos.
+// Se desactivan (activo = false) en vez de borrarse: los servicios
+// registrados siguen apuntando a ellos.
+model TallerMantenimiento {
+  id        String                   @id @default(uuid())
+  nombre    String
+  telefono  String?
+  direccion String?
+  activo    Boolean                  @default(true)
+  creadoEn  DateTime                 @default(now())
+  servicios MantenimientoAutomovil[]
 }
