@@ -4,6 +4,7 @@ import { movimientosInventario } from './inventario.service';
 import { totalCarteraVencida } from './cartera.service';
 import { carteraTotalNegocio, gananciaDeLoVendido, cobradoDeNota } from './cuentas';
 import * as cuadre from './cuadre';
+import { sumarKilos } from './kilos';
 
 type ClientePrisma = typeof prisma | Prisma.TransactionClient;
 
@@ -296,7 +297,12 @@ export async function corteDelDia(
     prisma.venta.findMany({
       where: { fecha: { gte: desde, lte: fin }, cancelada: false },
       // Sin los pagos cancelados: cancelarlos ya devolvio ese dinero.
-      include: { cliente: true, vendedor: true, pagos: { where: { cancelado: false }, orderBy: { fecha: 'asc' } } },
+      include: {
+        cliente: true,
+        vendedor: true,
+        items: { select: { cantidad: true } },
+        pagos: { where: { cancelado: false }, orderBy: { fecha: 'asc' } },
+      },
       orderBy: { fecha: 'asc' },
     }),
     prisma.compra.findMany({
@@ -562,6 +568,8 @@ export async function corteDelDia(
       cobrado: totalCobrado,
       cantidad: ventasHoy.length,
       subtotalesPorMetodo: ventasSubtotalesPorMetodo,
+      // Kilos vendidos: misma lista del detalle (no canceladas, del periodo).
+      kilosTotal: sumarKilos(ventasHoy.flatMap((v) => v.items.map((i) => i.cantidad))),
       detalle: ventasOrdenadas.map(({ venta: v, metodoPago, efectivo, transferencia }) => ({
         id: v.id,
         folio: v.folio,
@@ -577,6 +585,10 @@ export async function corteDelDia(
         montoEfectivo: efectivo,
         montoTransferencia: transferencia,
         fecha: v.fecha,
+        kilos: sumarKilos(v.items.map((i) => i.cantidad)),
+        pagosTransferencia: v.pagos
+          .filter((p) => p.metodoPago === 'transferencia' && !p.cancelado && Number(p.monto) > 0)
+          .map((p) => ({ id: p.id, monto: Number(p.monto), tieneFoto: p.fotoComprobanteKey != null })),
       })),
     },
     compras: {
@@ -606,6 +618,7 @@ export async function corteDelDia(
         monto: Number(g.monto),
         metodoPago: g.metodoPago,
         fecha: g.fecha,
+        tieneFoto: g.fotoComprobanteKey != null,
         registradoPor: g.registradoPor?.nombre ?? 'Registro anterior',
       })),
     },
@@ -622,6 +635,7 @@ export async function corteDelDia(
         monto: Number(p.monto),
         metodoPago: p.metodoPago,
         fecha: p.fecha,
+        tieneFoto: p.fotoComprobanteKey != null,
         registradoPor: p.registradoPor?.nombre ?? 'Registro anterior',
       })),
     },

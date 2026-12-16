@@ -422,6 +422,8 @@ export async function movimientosDeCliente(clienteId: string) {
       fecha: p.fecha,
       monto: Number(p.monto),
       cancelado: p.cancelado,
+      metodoPago: p.metodoPago as string,
+      tieneFoto: p.fotoComprobanteKey != null,
     })),
   ].sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
 
