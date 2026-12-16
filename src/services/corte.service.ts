@@ -4,7 +4,7 @@ import { movimientosInventario } from './inventario.service';
 import { totalCarteraVencida } from './cartera.service';
 import { carteraTotalNegocio, gananciaDeLoVendido, cobradoDeNota } from './cuentas';
 import * as cuadre from './cuadre';
-import { sumarKilos } from './kilos';
+import { sumarKilos, kilosPorProducto } from './kilos';
 
 type ClientePrisma = typeof prisma | Prisma.TransactionClient;
 
@@ -300,7 +300,7 @@ export async function corteDelDia(
       include: {
         cliente: true,
         vendedor: true,
-        items: { select: { cantidad: true } },
+        items: { select: { cantidad: true, lote: { select: { variante: { select: { producto: { select: { id: true, nombre: true } } } } } } } },
         pagos: { where: { cancelado: false }, orderBy: { fecha: 'asc' } },
       },
       orderBy: { fecha: 'asc' },
@@ -570,6 +570,15 @@ export async function corteDelDia(
       subtotalesPorMetodo: ventasSubtotalesPorMetodo,
       // Kilos vendidos: misma lista del detalle (no canceladas, del periodo).
       kilosTotal: sumarKilos(ventasHoy.flatMap((v) => v.items.map((i) => i.cantidad))),
+      kilosPorProducto: kilosPorProducto(
+        ventasHoy.flatMap((v) =>
+          v.items.map((i) => ({
+            productoId: i.lote.variante.producto.id,
+            nombre: i.lote.variante.producto.nombre,
+            cantidad: i.cantidad,
+          })),
+        ),
+      ),
       detalle: ventasOrdenadas.map(({ venta: v, metodoPago, efectivo, transferencia }) => ({
         id: v.id,
         folio: v.folio,

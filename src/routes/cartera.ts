@@ -37,6 +37,7 @@ import { listarPagosRecibidos } from '../services/historial.service';
 import { requierePermiso, requiereAdmin } from '../middleware/auth';
 import { BackupNoConfiguradoError } from '../services/backup.service';
 import { subidaComprobante } from './comun';
+import { prisma } from '../prisma';
 
 export const router = Router();
 
@@ -328,7 +329,7 @@ router.put('/ventas/pagos/:pagoId/comprobante', requiereAdmin, subidaComprobante
     const pagoId = req.params.pagoId;
     await validarPagoParaCambiarFoto(pagoId);
     const key = await subirFotoComprobantePago(req.file.buffer, req.file.mimetype);
-    const { actualizados, keyAnterior } = await reemplazarComprobantePago(pagoId, key);
+    const { actualizados, keyAnterior } = await reemplazarComprobantePago(pagoId, key, req.usuario!.id);
     console.log('[foto pago cambiada]', { pagoId, admin: req.usuario!.nombre, keyAnterior, actualizados });
     res.json({ actualizados });
   } catch (err) {
@@ -370,6 +371,27 @@ router.get('/ventas/pagos/:pagoId/comprobante', requierePermiso('puedeVerCartera
     }
     console.error(err);
     res.status(500).json({ error: 'Error al obtener el comprobante' });
+  }
+});
+
+// Foto anterior de un cambio de foto (solo admin). No choca con
+// /ventas/pagos/:pagoId/comprobante: tiene otra cantidad de segmentos.
+router.get('/ventas/pagos/cambios-foto/:cambioId/foto-anterior', requiereAdmin, async (req, res) => {
+  try {
+    const cambio = await prisma.cambioFotoPago.findUnique({ where: { id: req.params.cambioId } });
+    if (!cambio) return res.status(404).json({ error: 'No se encontró el cambio de foto.' });
+    const { cuerpo, contentType } = await descargarFotoComprobantePago(cambio.keyAnterior);
+    if (contentType) res.setHeader('Content-Type', contentType);
+    (cuerpo as any).pipe(res);
+  } catch (err) {
+    if (err instanceof BackupNoConfiguradoError) {
+      return res.status(500).json({
+        error: 'El almacenamiento de fotos de comprobante no esta configurado. Avisa al administrador del sistema.',
+        code: 'ALMACENAMIENTO_NO_CONFIGURADO',
+      });
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Error al obtener la foto anterior' });
   }
 });
 

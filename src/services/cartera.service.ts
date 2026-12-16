@@ -98,14 +98,25 @@ export async function validarPagoParaCambiarFoto(pagoId: string) {
  * los vigentes con la foto vieja pasan a la nueva. El archivo viejo NO se
  * borra de R2: queda como respaldo.
  */
-export async function reemplazarComprobantePago(pagoId: string, nuevaKey: string) {
+export async function reemplazarComprobantePago(pagoId: string, nuevaKey: string, usuarioId: string) {
   const pago = await validarPagoParaCambiarFoto(pagoId);
   const keyAnterior = pago.fotoComprobanteKey as string;
-  const r = await prisma.pagoVenta.updateMany({
-    where: { cancelado: false, fotoComprobanteKey: keyAnterior },
-    data: { fotoComprobanteKey: nuevaKey },
+  const actualizados = await prisma.$transaction(async (tx) => {
+    const afectados = await tx.pagoVenta.findMany({
+      where: { cancelado: false, fotoComprobanteKey: keyAnterior },
+      select: { id: true },
+    });
+    const r = await tx.pagoVenta.updateMany({
+      where: { id: { in: afectados.map((a) => a.id) } },
+      data: { fotoComprobanteKey: nuevaKey },
+    });
+    // Una fila de historial por cada pago que cambio de foto.
+    await tx.cambioFotoPago.createMany({
+      data: afectados.map((a) => ({ pagoId: a.id, keyAnterior, keyNueva: nuevaKey, usuarioId })),
+    });
+    return r.count;
   });
-  return { actualizados: r.count, keyAnterior };
+  return { actualizados, keyAnterior };
 }
 
 export class MontoPagoInvalidoError extends Error {}
@@ -270,7 +281,10 @@ export async function obtenerPagoVentaPorId(pagoId: string) {
 export async function pagosVenta(ventaId: string) {
   const pagos = await prisma.pagoVenta.findMany({
     where: { ventaId },
-    include: { registradoPor: true },
+    include: {
+      registradoPor: true,
+      cambiosFoto: { include: { usuario: { select: { nombre: true } } }, orderBy: { fecha: 'desc' } },
+    },
     orderBy: { fecha: 'asc' },
   });
 
@@ -284,6 +298,12 @@ export async function pagosVenta(ventaId: string) {
     registradoPor: { nombre: p.registradoPor?.nombre ?? 'Registro anterior' },
     grupoPagoId: p.grupoPagoId,
     fotoComprobanteKey: p.fotoComprobanteKey,
+    // Historial de cambios de foto, del mas reciente al mas viejo (sin keys).
+    cambiosFoto: p.cambiosFoto.map((c) => ({
+      id: c.id,
+      fecha: c.fecha.toISOString(),
+      usuarioNombre: c.usuario.nombre,
+    })),
   }));
 }
 

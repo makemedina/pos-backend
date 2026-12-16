@@ -54,6 +54,7 @@ model Usuario {
   pendientesRegistrados             Pendiente[]
   suscripcionesPush                 PushSubscription[]
   sesiones                          Sesion[]
+  cambiosFotoPago                   CambioFotoPago[]
 }
 
 // Suscripcion a notificaciones push del navegador (Web Push/VAPID) de un
@@ -503,6 +504,8 @@ model PagoVenta {
   montoCargoDomicilio Decimal   @default(0) @db.Decimal(12, 2)
 
   asignaciones PagoAsignacion[]
+
+  cambiosFoto CambioFotoPago[]
 
   @@index([grupoPagoId])
 }
@@ -982,4 +985,19 @@ model TallerMantenimiento {
   activo    Boolean                  @default(true)
   creadoEn  DateTime                 @default(now())
   servicios MantenimientoAutomovil[]
+}
+
+// Historial de cambios de la foto de comprobante de un pago por transferencia
+// (solo admin). keyAnterior queda en R2 para poder verla.
+model CambioFotoPago {
+  id          String    @id @default(uuid())
+  pagoId      String
+  pago        PagoVenta @relation(fields: [pagoId], references: [id])
+  keyAnterior String
+  keyNueva    String
+  usuarioId   String
+  usuario     Usuario   @relation(fields: [usuarioId], references: [id])
+  fecha       DateTime  @default(now())
+
+  @@index([pagoId])
 }

@@ -10,3 +10,28 @@ export function sumarKilos(cantidades: (number | string | Prisma.Decimal)[]): nu
   for (const c of cantidades) gramos += Math.round(Number(c) * 1000);
   return gramos / 1000;
 }
+
+export interface KilosDeProducto {
+  productoId: string;
+  nombre: string;
+  kilos: number;
+}
+
+/**
+ * Agrupa items por producto y suma sus kilos (en gramos enteros). Ordena de
+ * mas a menos kilos; a igualdad, por nombre.
+ */
+export function kilosPorProducto(
+  items: { productoId: string; nombre: string; cantidad: number | string | Prisma.Decimal }[],
+): KilosDeProducto[] {
+  const gramos = new Map<string, { nombre: string; gramos: number }>();
+  for (const i of items) {
+    const g = Math.round(Number(i.cantidad) * 1000);
+    const previo = gramos.get(i.productoId);
+    if (previo) previo.gramos += g;
+    else gramos.set(i.productoId, { nombre: i.nombre, gramos: g });
+  }
+  return [...gramos.entries()]
+    .map(([productoId, v]) => ({ productoId, nombre: v.nombre, kilos: v.gramos / 1000 }))
+    .sort((a, b) => b.kilos - a.kilos || a.nombre.localeCompare(b.nombre));
+}
