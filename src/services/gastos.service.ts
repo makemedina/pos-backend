@@ -547,6 +547,7 @@ export async function actualizarGasto(
     monto?: number;
     metodoPago?: string;
     fecha?: Date;
+    kilometraje?: number | null;
   }
 ) {
   return prisma.$transaction(async (tx) => {
@@ -614,10 +615,50 @@ export async function actualizarGasto(
         )
       : undefined;
 
+    // Gasolina (subcategoria final con exigeKilometraje): el kilometraje es
+    // obligatorio -- si el gasto no lo tiene, hay que escribirlo para guardar.
+    const categoriaFinal = await tx.categoriaGasto.findUniqueOrThrow({
+      where: { id: cambios.categoriaId ?? actual.categoriaId },
+    });
+    const automovilFinalId = automovilId !== undefined ? automovilId : actual.automovilId;
+    let odometroNuevo: { automovilId: string; kilometraje: number } | null = null;
+    if (categoriaFinal.exigeKilometraje) {
+      const km = cambios.kilometraje !== undefined ? cambios.kilometraje : actual.kilometraje;
+      if (km === null || km === undefined) {
+        throw new KilometrajeGastoError('KILOMETRAJE_REQUERIDO', 'Escribe el kilometraje del odómetro: un gasto de gasolina no se guarda sin él.');
+      }
+      const kmNum = Number(km);
+      if (!Number.isInteger(kmNum) || kmNum < 0) {
+        throw new KilometrajeGastoError('KILOMETRAJE_INVALIDO', 'El kilometraje debe ser un número entero.');
+      }
+      if (!automovilFinalId) throw new AutomovilRequeridoError();
+      // Minimo: el mayor kilometraje que ya tiene el vehiculo por otros gastos o servicios.
+      const [otrosGastos, servicios] = await Promise.all([
+        tx.gasto.aggregate({
+          where: { automovilId: automovilFinalId, id: { not: gastoId }, kilometraje: { not: null } },
+          _max: { kilometraje: true },
+        }),
+        tx.mantenimientoAutomovil.aggregate({
+          where: { automovilId: automovilFinalId, kilometraje: { not: null } },
+          _max: { kilometraje: true },
+        }),
+      ]);
+      const minimo = Math.max(otrosGastos._max.kilometraje ?? 0, servicios._max.kilometraje ?? 0);
+      if (kmNum < minimo) throw new KilometrajeMenorError(minimo);
+      odometroNuevo = { automovilId: automovilFinalId, kilometraje: kmNum };
+    }
+    if (odometroNuevo) {
+      await tx.automovil.update({
+        where: { id: odometroNuevo.automovilId },
+        data: { kilometraje: odometroNuevo.kilometraje },
+      });
+    }
+
     const gasto = await tx.gasto.update({
       where: { id: gastoId },
       data: {
         ...(automovilId !== undefined ? { automovilId } : {}),
+        ...(cambios.kilometraje !== undefined ? { kilometraje: cambios.kilometraje } : {}),
         ...(cambios.categoriaId !== undefined ? { categoriaId: cambios.categoriaId } : {}),
         ...(cambios.proveedorId !== undefined ? { proveedorId: cambios.proveedorId || null } : {}),
         ...(cambios.concepto !== undefined ? { concepto: cambios.concepto } : {}),

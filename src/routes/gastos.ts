@@ -265,7 +265,7 @@ router.get('/gastos/:id/comprobante', async (req, res) => {
 // administradores -- cualquier otro usuario solo puede cancelarlo.
 router.put('/gastos/:id', requiereAdmin, async (req, res) => {
   try {
-    const { categoriaId, proveedorId, automovilId, concepto, monto, metodoPago, fecha } = req.body || {};
+    const { categoriaId, proveedorId, automovilId, concepto, monto, metodoPago, fecha, kilometraje } = req.body || {};
     if (proveedorId !== undefined && !proveedorId) {
       return res.status(400).json({ error: 'El proveedor del gasto es obligatorio.', code: 'PROVEEDOR_REQUERIDO' });
     }
@@ -277,11 +277,18 @@ router.put('/gastos/:id', requiereAdmin, async (req, res) => {
       ...(monto !== undefined ? { monto: Number(monto) } : {}),
       ...(metodoPago !== undefined ? { metodoPago } : {}),
       ...(fecha !== undefined ? { fecha: fechaLocalDesdeString(fecha) } : {}),
+      ...(kilometraje !== undefined ? { kilometraje: kilometraje === '' || kilometraje === null ? null : kilometraje } : {}),
     });
     res.json({ ...gasto, cortesRecalculados });
   } catch (err) {
     if (err instanceof AutomovilRequeridoError) {
       return res.status(400).json({ error: err.message, code: 'AUTOMOVIL_REQUERIDO' });
+    }
+    if (err instanceof KilometrajeGastoError) {
+      return res.status(400).json({ error: err.message, code: err.code });
+    }
+    if (err instanceof KilometrajeMenorError) {
+      return res.status(400).json({ error: err.message, code: 'KILOMETRAJE_MENOR' });
     }
     if (err instanceof GastoYaCanceladoError) {
       return res.status(409).json({ error: err.message, code: 'GASTO_YA_CANCELADO' });
