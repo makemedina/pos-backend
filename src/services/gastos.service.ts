@@ -6,6 +6,7 @@ import { verificarSaldoBancoSuficiente, SaldoBancoInsuficienteError } from './co
 import { subirImagenR2, descargarImagenR2 } from './imagenesR2.service';
 import { fechaLocalDesdeString } from '../utils/fecha';
 import { recalcularCorteSiExiste } from './corte.service';
+import { evaluarAlertasAutomovil, KilometrajeMenorError } from './mantenimiento.service';
 
 const PREFIJO_COMPROBANTES = 'recibos-gastos/';
 
@@ -44,11 +45,12 @@ export function puedeVerGasto(
 // la tabla esta vacia -- asi nunca se topa el usuario con un formulario
 // de gasto sin ninguna categoria para elegir (eso era justo la causa de
 // "no se pudo registrar el gasto": categoriaId llegaba vacio).
-const CATEGORIAS_DEFAULT: { nombre: string; departamento: string; usoAutomovil?: UsoAutomovil }[] = [
+const CATEGORIAS_DEFAULT: { nombre: string; departamento: string; usoAutomovil?: UsoAutomovil; exigeKilometraje?: boolean }[] = [
   { nombre: 'Renta', departamento: 'Operativos' },
   { nombre: 'Servicios (luz, agua, gas, internet)', departamento: 'Operativos' },
   { nombre: 'Mantenimiento y reparaciones', departamento: 'Operativos', usoAutomovil: 'opcional' },
   { nombre: 'Transporte y combustible', departamento: 'Operativos', usoAutomovil: 'obligatorio' },
+  { nombre: 'Gasolina', departamento: 'Operativos', usoAutomovil: 'obligatorio', exigeKilometraje: true },
   { nombre: 'Sueldos y nomina', departamento: 'Recursos Humanos' },
   { nombre: 'Papeleria e insumos de oficina', departamento: 'Administrativos' },
   { nombre: 'Publicidad y marketing', departamento: 'Administrativos' },
@@ -136,6 +138,42 @@ export async function actualizarAutomovil(
     },
     include: { _count: { select: { gastos: true } } },
   });
+}
+
+/**
+ * Gasolina (y cualquier subcategoria con exigeKilometraje): el kilometraje del
+ * odometro y su foto son obligatorios. Funcion pura: devuelve el kilometraje
+ * como entero, o null si la subcategoria no lo pide y no vino.
+ */
+export class KilometrajeGastoError extends Error {
+  constructor(
+    public code: 'KILOMETRAJE_REQUERIDO' | 'FOTO_KILOMETRAJE_REQUERIDA' | 'KILOMETRAJE_INVALIDO',
+    mensaje: string
+  ) {
+    super(mensaje);
+  }
+}
+
+export function validarKilometrajeGasto(
+  exigeKilometraje: boolean,
+  kilometraje: unknown,
+  fotoKilometrajeKey: string | null | undefined
+): number | null {
+  const vacio = kilometraje === undefined || kilometraje === null || kilometraje === '';
+  if (vacio) {
+    if (exigeKilometraje) {
+      throw new KilometrajeGastoError('KILOMETRAJE_REQUERIDO', 'Escribe el kilometraje del odómetro.');
+    }
+    return null;
+  }
+  const km = Number(kilometraje);
+  if (!Number.isInteger(km) || km < 0) {
+    throw new KilometrajeGastoError('KILOMETRAJE_INVALIDO', 'El kilometraje debe ser un número entero.');
+  }
+  if (exigeKilometraje && !fotoKilometrajeKey) {
+    throw new KilometrajeGastoError('FOTO_KILOMETRAJE_REQUERIDA', 'Falta la foto del odómetro.');
+  }
+  return km;
 }
 
 export class AutomovilRequeridoError extends Error {
@@ -353,19 +391,47 @@ export async function crearGasto(input: {
   monto: number;
   metodoPago: string;
   fotoComprobanteKey: string;
+  // Kilometraje del odometro y su foto: obligatorios si la subcategoria lo
+  // exige (ej. Gasolina). Si el gasto va ligado a un automovil, sube su odometro.
+  kilometraje?: unknown;
+  fotoKilometrajeKey?: string | null;
   // Solo el administrador puede elegir un dia distinto de hoy para el
   // gasto (ver validacion en la ruta) -- si no se manda, aplica hoy
   // (default(now()) del modelo).
   fecha?: Date;
 }) {
-  return prisma.$transaction(async (tx) => {
+  const { resultado, automovilId: automovilConOdometro } = await prisma.$transaction(async (tx) => {
     if (saleDelBanco(input.metodoPago)) {
       await verificarSaldoBancoSuficiente(tx, input.monto);
     }
 
+    const categoria = await tx.categoriaGasto.findUniqueOrThrow({ where: { id: input.categoriaId } });
     const automovilId = await automovilParaCategoria(tx, input.categoriaId, input.automovilId);
+    const kilometraje = validarKilometrajeGasto(
+      categoria.exigeKilometraje,
+      input.kilometraje,
+      input.fotoKilometrajeKey
+    );
+    if (categoria.exigeKilometraje && !automovilId) throw new AutomovilRequeridoError();
+
+    // Odometro: el gasto no puede traer un kilometraje menor al que ya tiene el vehiculo.
+    let kmGuardado: number | null = null;
+    if (kilometraje !== null && automovilId) {
+      const auto = await tx.automovil.findUniqueOrThrow({ where: { id: automovilId } });
+      if (kilometraje < auto.kilometraje) throw new KilometrajeMenorError(auto.kilometraje);
+      if (kilometraje > auto.kilometraje) {
+        await tx.automovil.update({ where: { id: automovilId }, data: { kilometraje } });
+      }
+      kmGuardado = kilometraje;
+    }
+
     const gasto = await tx.gasto.create({
-      data: { ...input, automovilId },
+      data: {
+        ...input,
+        automovilId,
+        kilometraje: kmGuardado,
+        fotoKilometrajeKey: kmGuardado !== null ? input.fotoKilometrajeKey ?? null : null,
+      },
       include: { categoria: true, registradoPor: true, proveedor: true, automovil: true },
     });
 
@@ -388,8 +454,15 @@ export async function crearGasto(input: {
     // siempre si no se recalcula aqui mismo.
     const corteRecalculado = input.fecha ? await recalcularCorteSiExiste(input.fecha, tx) : null;
 
-    return { gasto, corteRecalculado };
+    return {
+      resultado: { gasto, corteRecalculado },
+      automovilId: kmGuardado !== null ? automovilId : null,
+    };
   });
+
+  // Fuera de la transaccion: si el odometro subio, revisa servicios y avisa.
+  if (automovilConOdometro) await evaluarAlertasAutomovil(automovilConOdometro);
+  return resultado;
 }
 
 export class GastoYaCanceladoError extends Error {

@@ -537,19 +537,22 @@ model AjusteInventario {
 // ---------- GASTOS ----------
 
 model CategoriaGasto {
-  id           String  @id @default(uuid())
+  id               String  @id @default(uuid())
   // Subcategoria del gasto (ej. "Renta"); departamento es la categoria
   // principal (Administrativos, Operativos, Financieros, Recursos Humanos).
-  nombre       String
-  departamento String
+  nombre           String
+  departamento     String
   // Las que ya no se usan se ocultan en vez de borrarse: los gastos
   // registrados siguen apuntando a ellas.
-  activa       Boolean @default(true)
+  activa           Boolean @default(true)
   // Si al registrar un gasto en esta subcategoria se pide el automovil:
   // "no", "opcional" (ej. Mantenimiento y reparaciones) u "obligatorio"
   // (ej. Transporte y combustible).
-  usoAutomovil String  @default("no")
-  gastos       Gasto[]
+  usoAutomovil     String  @default("no")
+  // Si la subcategoria pide kilometraje y foto del odometro al registrar el
+  // gasto (ej. Gasolina).
+  exigeKilometraje Boolean @default(false)
+  gastos           Gasto[]
 }
 
 // Vehiculos del negocio, para asignarles los gastos de transporte y
@@ -562,29 +565,31 @@ model Automovil {
   // Odometro: el kilometraje mas alto registrado (sube con cada mantenimiento
   // o lectura, nunca baja).
   kilometraje    Int                      @default(0)
+  // Ultima alerta enviada por cada servicio (ej. "critico:15000"); evita
+  // repetirla. Se limpia cuando el servicio vuelve a estar al dia.
+  alertaMenor    String?
+  alertaMayor    String?
   gastos         Gasto[]
   mantenimientos MantenimientoAutomovil[]
 }
 
-// Historial de mantenimientos de un vehiculo de reparto. "proximoKilometraje"
-// y "proximaFecha" dicen cuando toca el siguiente servicio; el estado del
-// vehiculo sale del ultimo mantenimiento registrado (ver mantenimiento.service.ts).
+// Historial de mantenimientos de un vehiculo de reparto. Los servicios menor
+// (cada 5,000 km) y mayor (cada 15,000 km) se calculan a partir del kilometraje
+// registrado aqui (ver mantenimiento.service.ts).
 // El costo es informativo: no mueve caja ni banco (si se pago, va tambien como gasto).
 model MantenimientoAutomovil {
-  id                 String    @id @default(uuid())
-  automovilId        String
-  automovil          Automovil @relation(fields: [automovilId], references: [id])
-  fecha              DateTime
-  tipo               String // "preventivo" o "correctivo"
-  descripcion        String
-  kilometraje        Int?
-  costo              Decimal   @default(0) @db.Decimal(12, 2)
-  proveedor          String?
-  proximoKilometraje Int?
-  proximaFecha       DateTime?
-  registradoPorId    String
-  registradoPor      Usuario   @relation("RegistraMantenimiento", fields: [registradoPorId], references: [id])
-  creadoEn           DateTime  @default(now())
+  id              String    @id @default(uuid())
+  automovilId     String
+  automovil       Automovil @relation(fields: [automovilId], references: [id])
+  fecha           DateTime
+  tipo            String // "menor" (cada 5,000 km), "mayor" (cada 15,000 km) o "correctivo"
+  descripcion     String
+  kilometraje     Int?
+  costo           Decimal   @default(0) @db.Decimal(12, 2)
+  proveedor       String?
+  registradoPorId String
+  registradoPor   Usuario   @relation("RegistraMantenimiento", fields: [registradoPorId], references: [id])
+  creadoEn        DateTime  @default(now())
 
   @@index([automovilId, fecha])
 }
@@ -608,6 +613,9 @@ model Gasto {
   // pero el campo queda opcional en la base porque los gastos de antes de
   // este cambio no tienen foto.
   fotoComprobanteKey String?
+  // Kilometraje del odometro al cargar (si la subcategoria lo exige) y foto de ese odometro.
+  kilometraje        Int?
+  fotoKilometrajeKey String?
   cancelado          Boolean        @default(false)
   canceladoEn        DateTime?
   canceladoPorId     String?

@@ -22,8 +22,10 @@ import {
   obtenerGastoPorId,
   puedeVerGasto,
   proveedoresUsadosEnGastos,
+  KilometrajeGastoError,
 } from '../services/gastos.service';
-import { TipoFotoInvalidoError } from '../services/imagenesR2.service';
+import { TipoFotoInvalidoError, subirImagenR2 } from '../services/imagenesR2.service';
+import { KilometrajeMenorError } from '../services/mantenimiento.service';
 
 import { requiereAdmin } from '../middleware/auth';
 import { SaldoBancoInsuficienteError } from '../services/configuracion.service';
@@ -166,15 +168,27 @@ router.get('/gastos', async (req, res) => {
 // multipart/form-data: los campos del gasto vienen como texto normal
 // (req.body, gracias a multer) mas el archivo "foto" -- la foto del
 // comprobante es obligatoria para registrar un gasto.
-router.post('/gastos', subidaComprobante.single('foto'), async (req, res) => {
+// Campos: "foto" (comprobante, obligatoria) y "fotoKilometraje" (odometro; la
+// exige la subcategoria, ej. Gasolina, y se valida en el servicio).
+router.post(
+  '/gastos',
+  subidaComprobante.fields([
+    { name: 'foto', maxCount: 1 },
+    { name: 'fotoKilometraje', maxCount: 1 },
+  ]),
+  async (req, res) => {
   try {
     if (!req.body.proveedorId) {
       return res.status(400).json({ error: 'Elige el proveedor del gasto.', code: 'PROVEEDOR_REQUERIDO' });
     }
-    if (!req.file) {
+    const archivos = (req.files || {}) as Record<string, Express.Multer.File[] | undefined>;
+    const fotoComprobante = archivos.foto?.[0];
+    const fotoKm = archivos.fotoKilometraje?.[0];
+    if (!fotoComprobante) {
       return res.status(400).json({ error: 'Falta la foto del comprobante.', code: 'FOTO_REQUERIDA' });
     }
-    const fotoComprobanteKey = await subirFotoComprobanteGasto(req.file.buffer, req.file.mimetype);
+    const fotoComprobanteKey = await subirFotoComprobanteGasto(fotoComprobante.buffer, fotoComprobante.mimetype);
+    const fotoKilometrajeKey = fotoKm ? await subirImagenR2(fotoKm.buffer, fotoKm.mimetype, 'kilometraje-gasolina/') : null;
     // registradoPorId ya no viene del body: siempre es quien esta logueado.
     // Solo el administrador puede elegir un dia distinto de hoy (fecha en
     // que se aplica el gasto) -- a cualquier otro usuario se le ignora
@@ -189,10 +203,18 @@ router.post('/gastos', subidaComprobante.single('foto'), async (req, res) => {
       metodoPago: req.body.metodoPago,
       registradoPorId: req.usuario!.id,
       fotoComprobanteKey,
+      kilometraje: req.body.kilometraje,
+      fotoKilometrajeKey,
       ...(esAdmin && req.body.fecha ? { fecha: fechaLocalDesdeString(req.body.fecha) } : {}),
     });
     res.status(201).json({ ...gasto, corteRecalculado });
   } catch (err) {
+    if (err instanceof KilometrajeGastoError) {
+      return res.status(400).json({ error: err.message, code: err.code });
+    }
+    if (err instanceof KilometrajeMenorError) {
+      return res.status(400).json({ error: err.message, code: 'KILOMETRAJE_MENOR' });
+    }
     if (err instanceof SaldoBancoInsuficienteError) {
       return res.status(400).json({ error: err.message, code: 'SALDO_BANCO_INSUFICIENTE' });
     }
@@ -211,7 +233,8 @@ router.post('/gastos', subidaComprobante.single('foto'), async (req, res) => {
     console.error(err);
     res.status(500).json({ error: 'Error al registrar el gasto' });
   }
-});
+  },
+);
 
 router.get('/gastos/:id/comprobante', async (req, res) => {
   try {
