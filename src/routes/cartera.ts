@@ -20,6 +20,10 @@ import {
   pagosSinComprobante,
   obtenerVendedorDeVenta,
   adjuntarComprobanteAPagos,
+  validarPagoParaCambiarFoto,
+  reemplazarComprobantePago,
+  PagoSinFotoParaCambiarError,
+  PagoNoEncontradoParaCambiarError,
   subirFotoComprobantePago,
   descargarFotoComprobantePago,
   MontoPagoInvalidoError,
@@ -30,7 +34,7 @@ import {
 import { TipoFotoInvalidoError } from '../services/imagenesR2.service';
 
 import { listarPagosRecibidos } from '../services/historial.service';
-import { requierePermiso } from '../middleware/auth';
+import { requierePermiso, requiereAdmin } from '../middleware/auth';
 import { BackupNoConfiguradoError } from '../services/backup.service';
 import { subidaComprobante } from './comun';
 
@@ -311,6 +315,27 @@ router.post('/ventas/pagos/:pagoId/comprobante', requierePermiso('puedeRegistrar
     const actualizados = await adjuntarComprobanteAPagos(pagos.map((p) => p.id), key);
     res.json({ actualizados });
   } catch (err) {
+    responderErrorFotoPago(res, err);
+  }
+});
+
+// Cambiar la foto de un pago por transferencia que ya tiene una. Solo admin.
+// Se valida antes de subir para no dejar en R2 una foto que no se usa. La
+// foto vieja se queda en R2 como respaldo.
+router.put('/ventas/pagos/:pagoId/comprobante', requiereAdmin, subidaComprobante.single('foto'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Falta la foto del comprobante.', code: 'FOTO_REQUERIDA' });
+    const pagoId = req.params.pagoId;
+    await validarPagoParaCambiarFoto(pagoId);
+    const key = await subirFotoComprobantePago(req.file.buffer, req.file.mimetype);
+    const { actualizados, keyAnterior } = await reemplazarComprobantePago(pagoId, key);
+    console.log('[foto pago cambiada]', { pagoId, admin: req.usuario!.nombre, keyAnterior, actualizados });
+    res.json({ actualizados });
+  } catch (err) {
+    if (err instanceof PagoNoEncontradoParaCambiarError) return res.status(404).json({ error: err.message });
+    if (err instanceof PagoSinFotoParaCambiarError) {
+      return res.status(409).json({ error: err.message, code: 'PAGO_SIN_FOTO_PARA_CAMBIAR' });
+    }
     responderErrorFotoPago(res, err);
   }
 });

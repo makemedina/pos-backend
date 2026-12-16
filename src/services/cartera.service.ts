@@ -63,6 +63,51 @@ export async function adjuntarComprobanteAPagos(pagoIds: string[], fotoComproban
   return r.count;
 }
 
+export class PagoSinFotoParaCambiarError extends Error {}
+
+export class PagoNoEncontradoParaCambiarError extends Error {
+  constructor() {
+    super('No se encontró el pago.');
+  }
+}
+
+/** Regla pura: por que NO se puede cambiar la foto de este pago (null si se puede). */
+export function motivoNoSePuedeCambiarFoto(pago: {
+  cancelado: boolean;
+  metodoPago: string;
+  fotoComprobanteKey: string | null;
+}): string | null {
+  if (pago.cancelado) return 'Este pago está cancelado.';
+  if (pago.metodoPago !== 'transferencia') return 'Solo se puede cambiar la foto de pagos por transferencia.';
+  if (!pago.fotoComprobanteKey) return 'Este pago no tiene foto todavía. Usa "Agregar foto".';
+  return null;
+}
+
+/** Devuelve el pago si su foto se puede cambiar; si no, lanza. */
+export async function validarPagoParaCambiarFoto(pagoId: string) {
+  const pago = await prisma.pagoVenta.findUnique({ where: { id: pagoId } });
+  if (!pago) throw new PagoNoEncontradoParaCambiarError();
+  const motivo = motivoNoSePuedeCambiarFoto(pago);
+  if (motivo) throw new PagoSinFotoParaCambiarError(motivo);
+  return pago;
+}
+
+/**
+ * Cambia la foto de un pago por transferencia (solo admin, lo valida la ruta).
+ * La misma foto puede estar en varios pagos (pago repartido en notas): todos
+ * los vigentes con la foto vieja pasan a la nueva. El archivo viejo NO se
+ * borra de R2: queda como respaldo.
+ */
+export async function reemplazarComprobantePago(pagoId: string, nuevaKey: string) {
+  const pago = await validarPagoParaCambiarFoto(pagoId);
+  const keyAnterior = pago.fotoComprobanteKey as string;
+  const r = await prisma.pagoVenta.updateMany({
+    where: { cancelado: false, fotoComprobanteKey: keyAnterior },
+    data: { fotoComprobanteKey: nuevaKey },
+  });
+  return { actualizados: r.count, keyAnterior };
+}
+
 export class MontoPagoInvalidoError extends Error {}
 
 export class ComprobantePagoRequeridoError extends Error {
