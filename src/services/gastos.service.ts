@@ -49,8 +49,8 @@ const CATEGORIAS_DEFAULT: { nombre: string; departamento: string; usoAutomovil?:
   { nombre: 'Renta', departamento: 'Operativos' },
   { nombre: 'Servicios (luz, agua, gas, internet)', departamento: 'Operativos' },
   { nombre: 'Mantenimiento y reparaciones', departamento: 'Operativos', usoAutomovil: 'opcional' },
-  { nombre: 'Transporte y combustible', departamento: 'Operativos', usoAutomovil: 'obligatorio' },
-  { nombre: 'Gasolina', departamento: 'Operativos', usoAutomovil: 'obligatorio', exigeKilometraje: true },
+  // La gasolina va aqui: esta subcategoria pide vehiculo, kilometraje y foto del odometro.
+  { nombre: 'Transporte y combustible', departamento: 'Operativos', usoAutomovil: 'obligatorio', exigeKilometraje: true },
   { nombre: 'Sueldos y nomina', departamento: 'Recursos Humanos' },
   { nombre: 'Papeleria e insumos de oficina', departamento: 'Administrativos' },
   { nombre: 'Publicidad y marketing', departamento: 'Administrativos' },
