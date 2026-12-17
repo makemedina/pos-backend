@@ -35,3 +35,12 @@ export function kilosPorProducto(
     .map(([productoId, v]) => ({ productoId, nombre: v.nombre, kilos: v.gramos / 1000 }))
     .sort((a, b) => b.kilos - a.kilos || a.nombre.localeCompare(b.nombre));
 }
+
+/**
+ * Redondea kg a 3 decimales (la precision real de la base, Decimal(10,3)).
+ * Quita la basura de punto flotante (106.44999999999999 -> 106.45). El
+ * redondeo a 2 decimales se hace en la pantalla.
+ */
+export function redondearKg(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}

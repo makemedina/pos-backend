@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Prisma } from '@prisma/client';
-import { sumarKilos, kilosPorProducto } from './kilos';
+import { sumarKilos, kilosPorProducto, redondearKg } from './kilos';
 
 describe('sumarKilos', () => {
   it('lista vacia da 0', () => {
@@ -41,5 +41,17 @@ describe('kilosPorProducto', () => {
     ];
     const total = sumarKilos(items.map((i) => i.cantidad));
     expect(sumarKilos(kilosPorProducto(items).map((k) => k.kilos))).toBe(total);
+  });
+});
+
+describe('redondearKg', () => {
+  it('limpia la basura de punto flotante', () => {
+    expect(0.1 + 0.2).not.toBe(0.3);
+    expect(redondearKg(0.1 + 0.2)).toBe(0.3);
+    expect(redondearKg(50.15 + 56.3)).toBe(106.45);
+  });
+
+  it('conserva 3 decimales', () => {
+    expect(redondearKg(1.2346)).toBe(1.235);
   });
 });

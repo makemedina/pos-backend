@@ -5,6 +5,7 @@ import { exigirAutorizacion, type ContextoAutorizacion } from './autorizacion';
 import { consumirSaldoAFavor, restaurarSaldoAFavor } from './saldoAFavor.service';
 import { redondearCentavos } from '../utils/dinero';
 import { estadoPagoNota, saldoTotalCliente, repartirPago, gananciaDeLoVendido, gananciaCobradaDeNota, margenDeItem } from './cuentas';
+import { redondearKg } from './kilos';
 
 interface ItemVentaInput {
   varianteId: string;
@@ -271,9 +272,8 @@ export async function crearVentaEnTx(tx: Prisma.TransactionClient, input: CrearV
       orderBy: { fechaIngreso: 'asc' },
     });
 
-    const stockTotal = lotes.reduce(
-      (acc, l) => acc + Number(l.cantidadDisponible),
-      0
+    const stockTotal = redondearKg(
+      lotes.reduce((acc, l) => acc + Number(l.cantidadDisponible), 0)
     );
 
     if (stockTotal < item.cantidad) {

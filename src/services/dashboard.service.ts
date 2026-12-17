@@ -1,6 +1,7 @@
 import { prisma } from '../prisma';
 import { fechaLocalDesdeString } from '../utils/fecha';
 import { gananciaDeLoVendido, gananciaCobradaDeNota, gananciaDeUnPago, cobradoDeNota } from './cuentas';
+import { redondearKg } from './kilos';
 
 interface DashboardFilters {
   periodo?: string;
@@ -378,7 +379,7 @@ export async function obtenerDashboard(filters: DashboardFilters = {}) {
         ticketMedio: d.ventasCantidad > 0 ? d.facturacion / d.ventasCantidad : 0,
         ganancia: d.ganancia,
         utilidadCobrada: d.utilidadCobrada,
-        kgVendidos: d.kgVendidos,
+        kgVendidos: redondearKg(d.kgVendidos),
         totalCobrado: d.totalCobrado,
         gastos: d.gastos,
         utilidadNeta: d.ganancia - d.gastos,
@@ -506,7 +507,7 @@ export async function obtenerDashboard(filters: DashboardFilters = {}) {
     totalCobrado,
     utilidadBruta,
     utilidadCobrada,
-    kgVendidos,
+    kgVendidos: redondearKg(kgVendidos),
     totalGastos,
     gastosCantidad: gastos.length,
     gastosPorCategoria,

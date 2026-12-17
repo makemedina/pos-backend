@@ -1,6 +1,7 @@
 import { prisma } from '../prisma';
 import { exigirAutorizacion, type ContextoAutorizacion } from './autorizacion';
 import { redondearCentavos } from '../utils/dinero';
+import { redondearKg } from './kilos';
 
 /**
  * Correcciones de captura sobre compras y notas ya registradas, sin
@@ -260,7 +261,7 @@ export async function corregirRenglonVenta(input: CorregirRenglonVentaInput) {
       orderBy: { fechaIngreso: 'asc' },
     });
     const cantidad = Number(item.cantidad);
-    const disponible = lotes.reduce((acc, l) => acc + Number(l.cantidadDisponible), 0);
+    const disponible = redondearKg(lotes.reduce((acc, l) => acc + Number(l.cantidadDisponible), 0));
     if (disponible + 0.0005 < cantidad) {
       throw new StockInsuficienteCorreccionError(Math.round(disponible * 1000) / 1000, cantidad);
     }

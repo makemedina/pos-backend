@@ -1,6 +1,7 @@
 import { prisma } from '../prisma';
 import { exigirAutorizacion, type ContextoAutorizacion } from './autorizacion';
 import { fechaLocalDesdeString } from '../utils/fecha';
+import { redondearKg } from './kilos';
 
 // A partir de cuantos dias en stock un lote se considera critico (viejo).
 export const DIAS_CRITICO_ANTIGUEDAD = 15;
@@ -168,9 +169,9 @@ export async function movimientosInventario(desde: Date, hasta: Date) {
     .reduce((acc, a) => acc - Number(a.impactoUtilidad), 0);
 
   return {
-    entradas: { kg: entradasKg, valor: entradasValor, movimientos: compras.length },
-    salidas: { kg: salidasKg, valor: salidasValor, movimientos: ventas.length },
-    merma: { kg: mermaKg, valor: mermaValor },
+    entradas: { kg: redondearKg(entradasKg), valor: entradasValor, movimientos: compras.length },
+    salidas: { kg: redondearKg(salidasKg), valor: salidasValor, movimientos: ventas.length },
+    merma: { kg: redondearKg(mermaKg), valor: mermaValor },
   };
 }
 
@@ -387,15 +388,17 @@ export async function detalleMovimientosInventario(filtros: FiltrosMovimientosDe
   ].sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
 
   const resumen = {
-    entradasKg: movimientos.filter((m) => m.tipo === 'entrada').reduce((acc, m) => acc + m.cantidad, 0),
+    entradasKg: redondearKg(movimientos.filter((m) => m.tipo === 'entrada').reduce((acc, m) => acc + m.cantidad, 0)),
     entradasValor: movimientos.filter((m) => m.tipo === 'entrada').reduce((acc, m) => acc + m.valor, 0),
-    salidasKg: -movimientos.filter((m) => m.tipo === 'salida').reduce((acc, m) => acc + m.cantidad, 0),
+    salidasKg: redondearKg(-movimientos.filter((m) => m.tipo === 'salida').reduce((acc, m) => acc + m.cantidad, 0)),
     salidasValor: -movimientos.filter((m) => m.tipo === 'salida').reduce((acc, m) => acc + m.valor, 0),
-    mermaKg: -movimientos.filter((m) => m.tipo === 'merma').reduce((acc, m) => acc + m.cantidad, 0),
+    mermaKg: redondearKg(-movimientos.filter((m) => m.tipo === 'merma').reduce((acc, m) => acc + m.cantidad, 0)),
     mermaValor: -movimientos.filter((m) => m.tipo === 'merma').reduce((acc, m) => acc + m.valor, 0),
-    correccionNetaKg: movimientos
-      .filter((m) => m.tipo === 'correccion_positiva' || m.tipo === 'correccion_negativa')
-      .reduce((acc, m) => acc + m.cantidad, 0),
+    correccionNetaKg: redondearKg(
+      movimientos
+        .filter((m) => m.tipo === 'correccion_positiva' || m.tipo === 'correccion_negativa')
+        .reduce((acc, m) => acc + m.cantidad, 0)
+    ),
     correccionNetaValor: movimientos
       .filter((m) => m.tipo === 'correccion_positiva' || m.tipo === 'correccion_negativa')
       .reduce((acc, m) => acc + m.valor, 0),

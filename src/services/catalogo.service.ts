@@ -1,4 +1,5 @@
 import { prisma } from '../prisma';
+import { redondearKg } from './kilos';
 
 export class NombreProductoInvalidoError extends Error {
   constructor() {
@@ -142,9 +143,8 @@ export async function listarCatalogo() {
 
   return variantes
     .map((v) => {
-      const stockDisponible = v.lotes.reduce(
-        (acc, l) => acc + Number(l.cantidadDisponible),
-        0
+      const stockDisponible = redondearKg(
+        v.lotes.reduce((acc, l) => acc + Number(l.cantidadDisponible), 0)
       );
       const costoLoteMasViejo = v.lotes[0]
         ? Number(v.lotes[0].costoUnitario)
@@ -184,7 +184,7 @@ export async function listarProductosGestion() {
 
   return variantes
     .map((v) => {
-      const stockDisponible = v.lotes.reduce((acc, l) => acc + Number(l.cantidadDisponible), 0);
+      const stockDisponible = redondearKg(v.lotes.reduce((acc, l) => acc + Number(l.cantidadDisponible), 0));
 
       // Costo (precio de compra): SIN promediar -- cada lote conserva su
       // propio costo, porque compras distintas del mismo producto pueden
