@@ -36,6 +36,7 @@ vi.mock('./corte.service', async (original) => ({
 
 const vendedorSinPermisos: Lector = { rolBase: 'vendedor', permisos: { puedeVerCostos: false, puedeVerUtilidad: false } };
 const vendedorConCostos: Lector = { rolBase: 'vendedor', permisos: { puedeVerCostos: true, puedeVerUtilidad: false } };
+const vendedorSoloUtilidad: Lector = { rolBase: 'vendedor', permisos: { puedeVerCostos: false, puedeVerUtilidad: true } };
 const vendedorConTodo: Lector = { rolBase: 'vendedor', permisos: { puedeVerCostos: true, puedeVerUtilidad: true } };
 const admin: Lector = { rolBase: 'administrador', permisos: null };
 
@@ -44,13 +45,14 @@ async function pedirComo(lector: Lector, ruta: string) {
   const { router: inventario } = await import('../routes/inventario');
   const { router: catalogo } = await import('../routes/catalogo');
   const { router: corte } = await import('../routes/corte');
+  const { router: reportes } = await import('../routes/reportes');
   const app = express();
   app.use((req, _res, next) => {
     (req as any).usuario = { id: 'u1', nombre: 'Prueba', telefono: '0', ...lector };
     next();
   });
   app.use(soloLoVisible);
-  app.use(inventario, catalogo, corte);
+  app.use(inventario, catalogo, corte, reportes);
   const server: Server = await new Promise((ok) => {
     const s = app.listen(0, () => ok(s));
   });
@@ -86,6 +88,14 @@ describe('Visibilidad: un vendedor sin permisos pide las rutas', () => {
     expect(texto).not.toMatch(/banco|utilidad|balanza|valorInventario|gastosDia|diferenciaCuadre/i);
   });
 
+  it('utilidad por cliente: 403 sin permiso de ver utilidad', async () => {
+    const { status, texto } = await pedirComo(vendedorSinPermisos, '/dashboard/clientes/c1/utilidad');
+    expect(status).toBe(403);
+    expect(texto).not.toMatch(/"costo|utilidad/i);
+    const dash = await pedirComo(vendedorConCostos, '/dashboard');
+    expect(dash.status).toBe(403);
+  });
+
   it('con permiso de ver costos si ve el costo', async () => {
     const { texto } = await pedirComo(vendedorConCostos, '/inventario/lotes/v1');
     expect(texto).toContain('"costoUnitario":210');
@@ -106,6 +116,20 @@ describe('Visibilidad: un vendedor sin permisos pide las rutas', () => {
 });
 
 describe('paraLector', () => {
+  it('utilidadPorCliente: sin costos conserva utilidad; sin nada pierde ambos', () => {
+    const dato = {
+      utilidadPorCliente: [{ clienteId: 'c1', nombre: 'Ana', ventas: 1, vendido: 300, costo: 200, utilidad: 100 }],
+      ventas: [{ id: 'v1', total: 300, costo: 200, utilidad: 100, items: [{ costoUnitario: 200, costo: 200, utilidad: 100 }] }],
+    };
+    const soloUtilidad: any = paraLector(vendedorSoloUtilidad, dato);
+    expect(soloUtilidad.utilidadPorCliente[0]).toEqual({ clienteId: 'c1', nombre: 'Ana', ventas: 1, vendido: 300, utilidad: 100 });
+    expect(soloUtilidad.ventas[0].items[0]).toEqual({ utilidad: 100 });
+    const nada: any = paraLector(vendedorSinPermisos, dato);
+    // la llave misma empieza con "utilidad": sin permiso desaparece la lista entera
+    expect(nada.utilidadPorCliente).toBeUndefined();
+    expect(nada.ventas[0]).toEqual({ id: 'v1', total: 300, items: [{}] });
+  });
+
   it('quita en cualquier nivel y en listas', () => {
     const dato = { ventas: [{ items: [{ precioUnitario: 300, costoUnitario: 210, utilidad: 90 }] }] };
     expect(paraLector(vendedorSinPermisos, dato)).toEqual({ ventas: [{ items: [{ precioUnitario: 300 }] }] });

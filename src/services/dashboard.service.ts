@@ -2,6 +2,7 @@ import { prisma } from '../prisma';
 import { fechaLocalDesdeString } from '../utils/fecha';
 import { gananciaDeLoVendido, gananciaCobradaDeNota, gananciaDeUnPago, cobradoDeNota } from './cuentas';
 import { redondearKg } from './kilos';
+import { agruparUtilidadPorCliente, detalleUtilidadCliente } from './utilidadPorCliente';
 
 interface DashboardFilters {
   periodo?: string;
@@ -147,6 +148,22 @@ function obtenerRango(periodo: string, desde?: string, hasta?: string) {
   return { inicio, fin };
 }
 
+const ITEMS_INCLUDE = {
+  include: {
+    lote: {
+      include: {
+        variante: {
+          include: { producto: true },
+        },
+      },
+    },
+    // Necesario para "utilidad cobrada": cuanto de este producto
+    // ya se pago de verdad, no solo lo que dice la nota completa
+    // (una venta a credito puede tener parte pagada y parte no).
+    pagoAsignaciones: true,
+  },
+};
+
 export async function obtenerDashboard(filters: DashboardFilters = {}) {
   const periodo = filters.periodo || 'todos';
   const { inicio, fin } = obtenerRango(periodo, filters.desde, filters.hasta);
@@ -161,21 +178,7 @@ export async function obtenerDashboard(filters: DashboardFilters = {}) {
         cancelada: false,
       },
       include: {
-        items: {
-          include: {
-            lote: {
-              include: {
-                variante: {
-                  include: { producto: true },
-                },
-              },
-            },
-            // Necesario para "utilidad cobrada": cuanto de este producto
-            // ya se pago de verdad, no solo lo que dice la nota completa
-            // (una venta a credito puede tener parte pagada y parte no).
-            pagoAsignaciones: true,
-          },
-        },
+        items: ITEMS_INCLUDE,
         pagos: { orderBy: { fecha: 'asc' } },
         cliente: true,
         vendedor: true,
@@ -518,6 +521,7 @@ export async function obtenerDashboard(filters: DashboardFilters = {}) {
     // de cobro en ventas a credito.
     utilidadNetaCobrada: utilidadCobrada - totalGastos,
     utilidadPorPagos,
+    utilidadPorCliente: agruparUtilidadPorCliente(ventas),
     utilidadNetaPorPagos: utilidadPorPagos - totalGastos,
     pagosConUtilidad,
     ventasCantidad,
@@ -533,4 +537,17 @@ export async function obtenerDashboard(filters: DashboardFilters = {}) {
     ventasPorOrigen,
     detallePorDia,
   };
+}
+
+/** Detalle de utilidad de un cliente en el periodo; null si el cliente no existe. */
+export async function obtenerUtilidadCliente(clienteId: string, filters: DashboardFilters = {}) {
+  const cliente = await prisma.cliente.findUnique({ where: { id: clienteId }, select: { id: true, nombre: true } });
+  if (!cliente) return null;
+  const { inicio, fin } = obtenerRango(filters.periodo || 'todos', filters.desde, filters.hasta);
+  const ventas = await prisma.venta.findMany({
+    where: { clienteId, fecha: { gte: inicio, lte: fin }, cancelada: false },
+    include: { items: ITEMS_INCLUDE },
+    orderBy: { fecha: 'desc' },
+  });
+  return detalleUtilidadCliente(cliente, ventas);
 }

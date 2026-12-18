@@ -3,7 +3,7 @@
 import { Router } from 'express';
 import { clasificacionClientes,clientesEnRiesgo } from '../services/analitica.service';
 
-import { obtenerDashboard } from '../services/dashboard.service';
+import { obtenerDashboard, obtenerUtilidadCliente } from '../services/dashboard.service';
 import { listarHistorialVentas } from '../services/historial.service';
 import { requierePermiso } from '../middleware/auth';
 
@@ -22,6 +22,21 @@ router.get('/dashboard', requierePermiso('puedeVerUtilidad'), async (req, res) =
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al cargar el dashboard' });
+  }
+});
+
+router.get('/dashboard/clientes/:clienteId/utilidad', requierePermiso('puedeVerUtilidad'), async (req, res) => {
+  try {
+    const detalle = await obtenerUtilidadCliente(String(req.params.clienteId), {
+      periodo: req.query.periodo as string | undefined,
+      desde: req.query.desde as string | undefined,
+      hasta: req.query.hasta as string | undefined,
+    });
+    if (!detalle) return res.status(404).json({ error: 'Cliente no encontrado' });
+    res.json(detalle);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al cargar la utilidad del cliente' });
   }
 });
 
