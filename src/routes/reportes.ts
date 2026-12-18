@@ -5,6 +5,7 @@ import { clasificacionClientes,clientesEnRiesgo } from '../services/analitica.se
 
 import { obtenerDashboard, obtenerUtilidadCliente } from '../services/dashboard.service';
 import { listarHistorialVentas } from '../services/historial.service';
+import { validarRango, obtenerTablaDinamica } from '../services/tablaDinamica';
 import { requierePermiso } from '../middleware/auth';
 
 export const router = Router();
@@ -77,5 +78,23 @@ router.get('/historial/ventas', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al consultar el historial de ventas' });
+  }
+});
+
+// ---------- TABLA DINAMICA ----------
+// Renglones planos de venta; el telefono suma. Cada vendedor ve solo sus
+// ventas (ver veTodasLasVentas). Costo y utilidad los
+// quita soloLoVisible segun permisos.
+router.get('/reportes/tabla-dinamica', async (req, res) => {
+  try {
+    const desde = req.query.desde as string | undefined;
+    const hasta = req.query.hasta as string | undefined;
+    const rango = validarRango(desde, hasta);
+    if ('error' in rango) return res.status(400).json({ error: rango.error });
+    const renglones = await obtenerTablaDinamica(rango.inicio, rango.fin, req.usuario!);
+    res.json({ desde, hasta, renglones });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al cargar la tabla dinámica' });
   }
 });
