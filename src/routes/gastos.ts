@@ -23,6 +23,8 @@ import {
   puedeVerGasto,
   proveedoresUsadosEnGastos,
   KilometrajeGastoError,
+  MetodoPagoInvalidoError,
+  validarMetodoPago,
 } from '../services/gastos.service';
 import { TipoFotoInvalidoError, subirImagenR2 } from '../services/imagenesR2.service';
 import { KilometrajeMenorError } from '../services/mantenimiento.service';
@@ -178,6 +180,8 @@ router.post(
   ]),
   async (req, res) => {
   try {
+    // Antes de subir fotos: si la forma de pago no es valida no se sube nada.
+    validarMetodoPago(req.body.metodoPago);
     if (!req.body.proveedorId) {
       return res.status(400).json({ error: 'Elige el proveedor del gasto.', code: 'PROVEEDOR_REQUERIDO' });
     }
@@ -209,6 +213,9 @@ router.post(
     });
     res.status(201).json({ ...gasto, corteRecalculado });
   } catch (err) {
+    if (err instanceof MetodoPagoInvalidoError) {
+      return res.status(400).json({ error: err.message, code: 'METODO_PAGO_INVALIDO' });
+    }
     if (err instanceof KilometrajeGastoError) {
       return res.status(400).json({ error: err.message, code: err.code });
     }
@@ -281,6 +288,9 @@ router.put('/gastos/:id', requiereAdmin, async (req, res) => {
     });
     res.json({ ...gasto, cortesRecalculados });
   } catch (err) {
+    if (err instanceof MetodoPagoInvalidoError) {
+      return res.status(400).json({ error: err.message, code: 'METODO_PAGO_INVALIDO' });
+    }
     if (err instanceof AutomovilRequeridoError) {
       return res.status(400).json({ error: err.message, code: 'AUTOMOVIL_REQUERIDO' });
     }

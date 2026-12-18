@@ -269,3 +269,31 @@ export function repartirSaldoAFavor(disponible: number, asignaciones: { compraId
     return { compraId: a.compraId, deFavor, enDinero: redondearCentavos(a.monto - deFavor) };
   });
 }
+
+// ---------- Tarjeta de credito del negocio ----------
+// Los gastos pagados con tarjeta de credito no mueven banco ni efectivo:
+// forman una deuda con la tarjeta. Pagar la tarjeta (transferencia del
+// banco) la baja. La deuda se calcula en vivo, nunca se guarda.
+
+/**
+ * Lo que se debe a la tarjeta: cargos (gastos con tarjeta_credito no
+ * cancelados) menos pagos a la tarjeta no cancelados. Puede quedar negativo
+ * (saldo a favor, por ejemplo si se cancela un gasto ya pagado).
+ */
+export function deudaTarjetaCredito(cargos: unknown[], pagos: unknown[]) {
+  const suma = (montos: unknown[]) => montos.reduce<number>((acc, m) => acc + num(m), 0);
+  return redondearCentavos(suma(cargos) - suma(pagos));
+}
+
+export type ErrorPagoTarjeta = 'MONTO_INVALIDO' | 'PAGO_MAYOR_QUE_DEUDA';
+
+/**
+ * Revisa un pago a la tarjeta: debe ser mayor a cero y no pasar de lo que
+ * se debe (tolerancia de medio centavo). Regresa el code del problema, o
+ * null si el pago es valido.
+ */
+export function validarPagoTarjeta(monto: number, deuda: number): ErrorPagoTarjeta | null {
+  if (!Number.isFinite(monto) || monto <= 0) return 'MONTO_INVALIDO';
+  if (monto > deuda + 0.005) return 'PAGO_MAYOR_QUE_DEUDA';
+  return null;
+}

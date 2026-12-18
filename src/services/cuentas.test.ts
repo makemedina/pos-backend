@@ -181,3 +181,31 @@ describe('proveedores', () => {
     expect(estadoPagoNota(1000, 1000)).toBe('pendiente');
   });
 });
+
+describe('tarjeta de crédito', () => {
+  it('la deuda es cargos menos pagos, redondeada a centavos', async () => {
+    const { deudaTarjetaCredito } = await import('./cuentas');
+    expect(deudaTarjetaCredito([100, 250.5], [])).toBe(350.5);
+    expect(deudaTarjetaCredito([100, 250.5], [150])).toBe(200.5);
+    expect(deudaTarjetaCredito([0.1, 0.2], [])).toBe(0.3);
+    expect(deudaTarjetaCredito([], [])).toBe(0);
+    // valores tipo Decimal (texto) también cuentan
+    expect(deudaTarjetaCredito(['100.00'], ['40.25'])).toBe(59.75);
+  });
+  it('puede quedar negativa (saldo a favor en la tarjeta)', async () => {
+    const { deudaTarjetaCredito } = await import('./cuentas');
+    expect(deudaTarjetaCredito([100], [150])).toBe(-50);
+  });
+  it('un pago debe ser mayor a cero y no pasar de la deuda', async () => {
+    const { validarPagoTarjeta } = await import('./cuentas');
+    expect(validarPagoTarjeta(0, 500)).toBe('MONTO_INVALIDO');
+    expect(validarPagoTarjeta(-5, 500)).toBe('MONTO_INVALIDO');
+    expect(validarPagoTarjeta(NaN, 500)).toBe('MONTO_INVALIDO');
+    expect(validarPagoTarjeta(500.01, 500)).toBe('PAGO_MAYOR_QUE_DEUDA');
+    expect(validarPagoTarjeta(500, 500)).toBeNull();
+    expect(validarPagoTarjeta(500.004, 500)).toBeNull();
+    expect(validarPagoTarjeta(100, 500)).toBeNull();
+    expect(validarPagoTarjeta(1, 0)).toBe('PAGO_MAYOR_QUE_DEUDA');
+    expect(validarPagoTarjeta(1, -50)).toBe('PAGO_MAYOR_QUE_DEUDA');
+  });
+});

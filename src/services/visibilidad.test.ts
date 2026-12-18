@@ -25,6 +25,8 @@ vi.mock('./corte.service', async (original) => ({
     efectivoEsperado: 4200,
     saldoBancoSistema: 90000,
     bancoEsperado: 91000,
+    deudaTarjetaCredito: 1200,
+    pagosTarjetaCredito: { total: 500, cantidad: 1, detalle: [{ id: 'p1', monto: 500, notas: null, tieneFoto: true, registradoPor: 'Admin' }] },
     utilidadDia: 1500,
     gastosDia: 300,
     valorInventario: 250000,
@@ -86,6 +88,15 @@ describe('Visibilidad: un vendedor sin permisos pide las rutas', () => {
     expect(corte.efectivoEsperado).toBe(4200);
     expect(corte.corteExistente.efectivoContado).toBe(4200);
     expect(texto).not.toMatch(/banco|utilidad|balanza|valorInventario|gastosDia|diferenciaCuadre/i);
+  });
+
+  it('corte del dia: la deuda y los pagos de la tarjeta de crédito solo los ve el administrador', async () => {
+    const vendedor = JSON.parse((await pedirComo(vendedorConTodo, '/corte')).texto);
+    expect(vendedor).not.toHaveProperty('deudaTarjetaCredito');
+    expect(vendedor).not.toHaveProperty('pagosTarjetaCredito');
+    const dueno = JSON.parse((await pedirComo(admin, '/corte')).texto);
+    expect(dueno.deudaTarjetaCredito).toBe(1200);
+    expect(dueno.pagosTarjetaCredito.total).toBe(500);
   });
 
   it('utilidad por cliente: 403 sin permiso de ver utilidad', async () => {

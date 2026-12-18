@@ -75,6 +75,14 @@ describe('balanza', () => {
     expect(balanzaTotal(1000, null, sin)).toBe(26000);
   });
 
+  it('lo que se debe a la tarjeta de crédito se resta; sin deuda da lo mismo que antes', () => {
+    const base = { cartera: 10000, valorInventario: 20000, cuentasPorPagar: 5000 };
+    expect(balanzaSinConteo({ ...base, deudaTarjetaCredito: 0 })).toBe(balanzaSinConteo(base));
+    expect(balanzaSinConteo({ ...base, deudaTarjetaCredito: 3000 })).toBe(22000);
+    // saldo a favor en la tarjeta (deuda negativa) suma
+    expect(balanzaSinConteo({ ...base, deudaTarjetaCredito: -200 })).toBe(25200);
+  });
+
   it('esperada: la anterior + ganancia − gastos; sin anterior no hay', () => {
     expect(balanzaEsperada(28000, 1500, 300)).toBe(29200);
     expect(balanzaEsperada(null, 1500, 300)).toBeNull();

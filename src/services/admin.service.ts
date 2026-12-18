@@ -81,6 +81,9 @@ export async function ejecutarReset(confirmacion: string, opciones: OpcionesRese
     }
     if (opciones.gastos) {
       await tx.gasto.deleteMany({});
+      // Los pagos de tarjeta van con los gastos: lo que se debe a la tarjeta
+      // sale de ambos, y borrar solo uno dejaria la deuda mal.
+      await tx.pagoTarjetaCredito.deleteMany({});
     }
     if (opciones.depositos) {
       await tx.depositoBanco.deleteMany({});

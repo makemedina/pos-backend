@@ -62,8 +62,27 @@ const CATEGORIAS_DEFAULT: { nombre: string; departamento: string; usoAutomovil?:
   { nombre: 'Otros gastos', departamento: 'Administrativos' },
 ];
 
+// Formas de pago validas de un gasto. "tarjeta" es de debito (cuenta del
+// negocio); "tarjeta_credito" es la tarjeta de credito del negocio: el
+// gasto cuenta como gasto pero no mueve banco ni efectivo -- forma una deuda
+// que se paga despues con un pago de tarjeta (tarjetaCredito.service.ts).
+export const METODOS_PAGO_GASTO = ['efectivo', 'transferencia', 'tarjeta', 'cheque', 'tarjeta_credito'] as const;
+
+export class MetodoPagoInvalidoError extends Error {
+  constructor() {
+    super('La forma de pago no es válida. Elige efectivo, transferencia, tarjeta de débito, cheque o tarjeta de crédito.');
+  }
+}
+
+export function validarMetodoPago(metodoPago: unknown) {
+  if (typeof metodoPago !== 'string' || !(METODOS_PAGO_GASTO as readonly string[]).includes(metodoPago)) {
+    throw new MetodoPagoInvalidoError();
+  }
+}
+
 // Transferencia, tarjeta (de debito, de la cuenta del negocio) y cheque
-// salen del saldo de banco; efectivo sale de caja.
+// salen del saldo de banco; efectivo sale de caja. tarjeta_credito no sale
+// de ninguno de los dos (ver METODOS_PAGO_GASTO).
 function saleDelBanco(metodoPago: string) {
   return metodoPago === 'transferencia' || metodoPago === 'tarjeta' || metodoPago === 'cheque';
 }
@@ -207,7 +226,7 @@ export interface FiltrosHistorialGastos {
   hasta?: string;
   categoriaId?: string;
   proveedorId?: string;
-  metodoPago?: string; // efectivo | transferencia | tarjeta | cheque
+  metodoPago?: string; // efectivo | transferencia | tarjeta | cheque | tarjeta_credito
   automovilId?: string;
 }
 
@@ -400,6 +419,7 @@ export async function crearGasto(input: {
   // (default(now()) del modelo).
   fecha?: Date;
 }) {
+  validarMetodoPago(input.metodoPago);
   const { resultado, automovilId: automovilConOdometro } = await prisma.$transaction(async (tx) => {
     if (saleDelBanco(input.metodoPago)) {
       await verificarSaldoBancoSuficiente(tx, input.monto);
@@ -550,6 +570,7 @@ export async function actualizarGasto(
     kilometraje?: number | null;
   }
 ) {
+  if (cambios.metodoPago !== undefined) validarMetodoPago(cambios.metodoPago);
   return prisma.$transaction(async (tx) => {
     const actual = await tx.gasto.findUniqueOrThrow({ where: { id: gastoId } });
     if (actual.cancelado) {

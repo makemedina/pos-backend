@@ -35,7 +35,7 @@ export function motivoParaPedirPin(fechas: Date[], ahora: Date, corteDeHoyCerrad
 
 /** Que se quiere cancelar, para la solicitud que ve quien aprueba. */
 export interface QueSeCancela {
-  objeto: 'nota' | 'compra' | 'gasto' | 'depósito' | 'pago de cliente' | 'pago a proveedor';
+  objeto: 'nota' | 'compra' | 'gasto' | 'depósito' | 'pago de tarjeta' | 'pago de cliente' | 'pago a proveedor';
   id: string;
   monto: number;
   fecha: Date;

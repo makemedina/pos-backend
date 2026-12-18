@@ -70,13 +70,36 @@ cuando se captura el banco (el vendedor no lo captura, lo completa el admin).
 
 **Balanza**: todo lo que tiene el negocio menos lo que debe: efectivo +
 banco + cartera (saldo total de todos los clientes) + inventario a costo −
-lo que se debe a proveedores. **Balanza esperada**: la del corte anterior +
+lo que se debe a proveedores − lo que se debe a la tarjeta de crédito.
+**Balanza esperada**: la del corte anterior +
 ganancia de lo vendido − gastos.
+
+## Tarjeta de crédito del negocio
+
+La regla vive en `src/services/cuentas.ts` (`deudaTarjetaCredito`,
+`validarPagoTarjeta`) y el servicio en `src/services/tarjetaCredito.service.ts`.
+Hay una sola tarjeta.
+
+**Tarjeta de crédito (gastos)**: forma de pago `tarjeta_credito` de un
+gasto. El gasto cuenta como gasto del día (utilidad, gastos del corte) pero
+no mueve banco ni efectivo: crece lo que se debe a la tarjeta. La forma de
+pago "Tarjeta" a secas es de débito y sí resta del banco.
+
+**Lo que se debe a la tarjeta**: gastos con tarjeta de crédito no cancelados
+− pagos de tarjeta no cancelados. Se calcula en vivo, no se guarda. Resta en
+la balanza, igual que lo que se debe a proveedores. Puede quedar negativo
+(saldo a favor en la tarjeta, por ejemplo si se cancela un gasto ya pagado).
+
+**Pago de tarjeta**: transferencia del banco a la tarjeta de crédito. Resta
+del saldo de banco y baja lo que se debe a la tarjeta. No es un gasto (el
+gasto ya se contó al registrarlo). No puede ser mayor que lo que se debe ni
+que el saldo del banco; lleva foto del comprobante y se puede cancelar (con
+las reglas de Cancelaciones).
 
 ## Cancelaciones
 
 La regla vive en `src/services/cancelaciones.ts` y la usan ventas, compras,
-pagos de clientes, pagos a proveedores, gastos y depósitos.
+pagos de clientes, pagos a proveedores, gastos, depósitos y pagos de tarjeta.
 
 **Cancelar libre**: algo de hoy, con el corte de hoy todavía abierto.
 **Necesita autorización**: algo de un día anterior, o algo de hoy cuando el

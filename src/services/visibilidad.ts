@@ -43,10 +43,15 @@ export const REGLAS: Regla[] = [
     esCampo: (n) => n.startsWith('utilidad') || n.startsWith('ganancia') || n.startsWith('margen'),
   },
   {
-    // Saldo del banco: lo que dice el sistema, lo contado y lo que debia haber.
+    // Saldo del banco: lo que dice el sistema, lo contado y lo que debia haber;
+    // y lo de la tarjeta de credito (lo que se debe y los pagos desde el banco).
     dato: 'banco',
     puedeVer: esAdmin,
-    esCampo: (n) => n.startsWith('saldoBanco') || n === 'bancoEsperado',
+    esCampo: (n) =>
+      n.startsWith('saldoBanco') ||
+      n === 'bancoEsperado' ||
+      n === 'deudaTarjetaCredito' ||
+      n === 'pagosTarjetaCredito',
   },
   {
     // "Que tan bien le fue al negocio" en el corte: solo el administrador,

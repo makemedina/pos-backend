@@ -67,9 +67,18 @@ export function bancoEsperado(p: { corte: CorteGuardadoParaCuadre | null; saldoB
   return p.corte.bancoEsperado;
 }
 
-/** Lo que vale el negocio sin contar efectivo ni banco: cartera + inventario − lo que se debe a proveedores. */
-export function balanzaSinConteo(p: { cartera: number; valorInventario: number; cuentasPorPagar: number }) {
-  return p.cartera + p.valorInventario - p.cuentasPorPagar;
+/**
+ * Lo que vale el negocio sin contar efectivo ni banco: cartera + inventario
+ * − lo que se debe a proveedores − lo que se debe a la tarjeta de credito
+ * (0 si no hay; ver deudaTarjetaCredito en cuentas.ts).
+ */
+export function balanzaSinConteo(p: {
+  cartera: number;
+  valorInventario: number;
+  cuentasPorPagar: number;
+  deudaTarjetaCredito?: number;
+}) {
+  return p.cartera + p.valorInventario - p.cuentasPorPagar - (p.deudaTarjetaCredito ?? 0);
 }
 
 /** Balanza: todo lo que tiene el negocio menos lo que debe. */

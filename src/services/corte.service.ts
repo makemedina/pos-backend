@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
 import { movimientosInventario } from './inventario.service';
 import { totalCarteraVencida } from './cartera.service';
+import { deudaTarjetaCreditoActual } from './tarjetaCredito.service';
 import { carteraTotalNegocio, gananciaDeLoVendido, cobradoDeNota } from './cuentas';
 import * as cuadre from './cuadre';
 import { sumarKilos, kilosPorProducto } from './kilos';
@@ -97,10 +98,10 @@ function agruparFacturasPendientes(compras: CompraConProveedor[]) {
 }
 
 // Orden fijo para agrupar el reporte del corte: primero efectivo, luego
-// transferencia, y al final lo que todavia no tiene metodo de pago (a
+// transferencia, luego tarjeta de credito (solo gastos), y al final lo que todavia no tiene metodo de pago (a
 // credito, sin abono el dia de hoy). Dentro de cada metodo, alfabetico
 // por cliente/proveedor.
-const ORDEN_METODO_PAGO: Record<string, number> = { efectivo: 0, transferencia: 1, tarjeta: 1, cheque: 1 };
+const ORDEN_METODO_PAGO: Record<string, number> = { efectivo: 0, transferencia: 1, tarjeta: 1, cheque: 1, tarjeta_credito: 2 };
 
 function ordenarPorMetodoYNombre<T>(
   items: T[],
@@ -110,13 +111,17 @@ function ordenarPorMetodoYNombre<T>(
   return [...items].sort((a, b) => {
     const metodoA = getMetodo(a);
     const metodoB = getMetodo(b);
-    const ordenA = metodoA ? ORDEN_METODO_PAGO[metodoA] ?? 2 : 3;
-    const ordenB = metodoB ? ORDEN_METODO_PAGO[metodoB] ?? 2 : 3;
+    const ordenA = metodoA ? ORDEN_METODO_PAGO[metodoA] ?? 2.5 : 3;
+    const ordenB = metodoB ? ORDEN_METODO_PAGO[metodoB] ?? 2.5 : 3;
     if (ordenA !== ordenB) return ordenA - ordenB;
     return getNombre(a).localeCompare(getNombre(b));
   });
 }
 
+/**
+ * Subtotales por forma de pago. tarjetaCredito (solo gastos) va aparte: no sale
+ * de efectivo ni de banco, y no es credito de venta/compra.
+ */
 function subtotalesPorMetodo<T>(items: T[], getMetodo: (item: T) => string | null, getMonto: (item: T) => number) {
   return items.reduce(
     (acc, item) => {
@@ -124,10 +129,11 @@ function subtotalesPorMetodo<T>(items: T[], getMetodo: (item: T) => string | nul
       // Tarjeta y cheque (solo en gastos) salen del banco igual que transferencia.
       if (metodo === 'transferencia' || metodo === 'tarjeta' || metodo === 'cheque') acc.transferencia += getMonto(item);
       else if (metodo === 'efectivo') acc.efectivo += getMonto(item);
+      else if (metodo === 'tarjeta_credito') acc.tarjetaCredito += getMonto(item);
       else acc.credito += getMonto(item);
       return acc;
     },
-    { efectivo: 0, transferencia: 0, credito: 0 }
+    { efectivo: 0, transferencia: 0, credito: 0, tarjetaCredito: 0 }
   );
 }
 
@@ -284,6 +290,8 @@ export async function corteDelDia(
     pagosClientesHoy,
     pagosProveedoresHoy,
     depositosBancoHoy,
+    pagosTarjetaHoy,
+    deudaTarjetaCredito,
     cartera,
     porPagar,
     { utilidadDia, gastosDia },
@@ -347,6 +355,13 @@ export async function corteDelDia(
       include: { registradoPor: true },
       orderBy: { fecha: 'asc' },
     }),
+    prisma.pagoTarjetaCredito.findMany({
+      where: { fecha: { gte: desde, lte: fin }, cancelado: false },
+      include: { registradoPor: true },
+      orderBy: { fecha: 'asc' },
+    }),
+    // Lo que se debe a la tarjeta de credito, en vivo (ver tarjetaCredito.service.ts).
+    deudaTarjetaCreditoActual(),
     // Saldo total de todos los clientes (ver carteraTotalNegocio en cuentas.ts).
     carteraTotalNegocio(prisma),
     prisma.compra.findMany({
@@ -528,7 +543,7 @@ export async function corteDelDia(
     },
   });
   const bancoEsperado = cuadre.bancoEsperado({ corte: corteParaCuadre, saldoBancoSistema });
-  const balanzaSinConteo = cuadre.balanzaSinConteo({ cartera: carteraPendiente, valorInventario, cuentasPorPagar });
+  const balanzaSinConteo = cuadre.balanzaSinConteo({ cartera: carteraPendiente, valorInventario, cuentasPorPagar, deudaTarjetaCredito });
 
   return {
     yaExisteCorteHoy: !!corteExistente,
@@ -675,6 +690,20 @@ export async function corteDelDia(
         registradoPor: d.registradoPor?.nombre ?? 'Registro anterior',
       })),
     },
+    pagosTarjetaCredito: {
+      total: pagosTarjetaHoy.reduce((acc, p) => acc + Number(p.monto), 0),
+      cantidad: pagosTarjetaHoy.length,
+      detalle: pagosTarjetaHoy.map((p) => ({
+        id: p.id,
+        fecha: p.fecha,
+        monto: Number(p.monto),
+        notas: p.notas,
+        tieneFoto: !!p.fotoComprobanteKey,
+        registradoPor: p.registradoPor?.nombre ?? 'Registro anterior',
+      })),
+    },
+    // Lo que se debe a la tarjeta de credito (resta en la balanza; NO esta en cuentasPorPagar).
+    deudaTarjetaCredito,
     cartera: carteraPendiente,
     // Parte de "cartera" que ya es vencida (+1 año o saldo heredado). Sigue
     // sumando en la balanza; solo se muestra aparte.
@@ -783,7 +812,7 @@ export async function guardarCorteCaja(
       })()
     : hoy;
 
-  const [{ utilidadDia, gastosDia }, valorInventario, cartera, porPagar] = await Promise.all([
+  const [{ utilidadDia, gastosDia }, valorInventario, cartera, porPagar, deudaTarjetaCredito] = await Promise.all([
     utilidadYGastosDelDia(desde, fin),
     valorInventarioActual(),
     // Saldo total de todos los clientes (ver carteraTotalNegocio en cuentas.ts).
@@ -793,6 +822,7 @@ export async function guardarCorteCaja(
       include: { proveedor: true },
       orderBy: { fecha: 'asc' },
     }),
+    deudaTarjetaCreditoActual(),
   ]);
 
   const carteraPendiente = cartera;
@@ -806,7 +836,7 @@ export async function guardarCorteCaja(
   const balanzaTotal = cuadre.balanzaTotal(
     efectivoContado,
     saldoBancoContado,
-    cuadre.balanzaSinConteo({ cartera: carteraPendiente, valorInventario, cuentasPorPagar })
+    cuadre.balanzaSinConteo({ cartera: carteraPendiente, valorInventario, cuentasPorPagar, deudaTarjetaCredito })
   );
   // Cuanto debia haber en este momento (solo si el corte es de hoy: el
   // saldo en vivo no sirve para un dia pasado).
