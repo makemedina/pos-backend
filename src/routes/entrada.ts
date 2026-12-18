@@ -1,6 +1,7 @@
 // Entrar (unica ruta publica: no pide sesion).
 // Se monta en routes/index.ts (despues de pedir sesion, salvo entrada.ts).
 import { Router } from 'express';
+import { ZONA_HORARIA } from '../utils/fecha';
 import {
   loginUsuario,LoginBloqueadoError
 } from '../services/auth.service';
@@ -21,7 +22,10 @@ router.post('/auth/login', async (req, res) => {
   try {
     const resultado = await loginUsuario(telefono, pin);
     await registrarEvento(req, 'login', { usuarioId: resultado.usuario.id });
-    res.json(resultado);
+    // zonaHoraria: el frontend la usa para mostrar fechas en la hora de la
+    // sucursal y no en la del dispositivo (un dueño con la Mac en hora del
+    // Pacifico veria los gastos de Culiacan un dia antes).
+    res.json({ ...resultado, zonaHoraria: ZONA_HORARIA });
   } catch (err) {
     registrarFalloIp(req.ip);
     if (err instanceof LoginBloqueadoError) {

@@ -3,6 +3,7 @@ import express from 'express';
 import type { Server } from 'http';
 import type { AddressInfo } from 'net';
 import { paraLector, datosOcultos, soloLoVisible, type Lector } from './visibilidad';
+import { ZONA_HORARIA } from '../utils/fecha';
 import { consumoBajoCosto } from './ventas.service';
 
 // Las rutas de verdad, con los servicios fingidos (sin base de datos).
@@ -149,6 +150,12 @@ describe('paraLector', () => {
   it('no toca los permisos del usuario (puedeVerCostos no es un costo)', () => {
     const me = { usuario: { permisos: { puedeVerCostos: false, puedeVerUtilidad: false } } };
     expect(paraLector(vendedorSinPermisos, me)).toEqual(me);
+  });
+
+  it('deja pasar zonaHoraria (login y /auth/me la mandan al frontend) y es una zona valida', () => {
+    const me = { usuario: { id: 'u1' }, zonaHoraria: ZONA_HORARIA };
+    expect(paraLector(vendedorSinPermisos, me)).toEqual(me);
+    expect(() => new Intl.DateTimeFormat('es-MX', { timeZone: ZONA_HORARIA })).not.toThrow();
   });
 
   it('deja fechas y valores que no son objetos simples', () => {

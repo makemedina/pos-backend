@@ -1,6 +1,7 @@
 // Sesion (salir, quien soy) y usuarios.
 // Se monta en routes/index.ts (despues de pedir sesion, salvo entrada.ts).
 import { Router } from 'express';
+import { ZONA_HORARIA } from '../utils/fecha';
 import {
   actualizarPermisosUsuario,
   cambiarPinUsuario,
@@ -30,7 +31,9 @@ router.post('/auth/logout', async (req, res) => {
 // escribir telefono/PIN. requireAuth (linea arriba) ya rechaza con 401
 // si el token no existe o expiro.
 router.get('/auth/me', async (req, res) => {
-  res.json({ usuario: req.usuario });
+  // zonaHoraria: el frontend la usa para mostrar fechas en la hora de la
+  // sucursal y no en la del dispositivo.
+  res.json({ usuario: req.usuario, zonaHoraria: ZONA_HORARIA });
 });
 
 // ---------- USUARIOS (solo administrador) ----------
