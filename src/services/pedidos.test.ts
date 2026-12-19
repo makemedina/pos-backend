@@ -20,6 +20,18 @@ describe('normalizarRenglones', () => {
     expect(r.proveedorId).toBe('p1');
     expect(r.pesoReal).toBeNull();
   });
+  it('guarda la nota recortada, vacia como null y sin nota como null', () => {
+    expect(normalizarRenglones([{ ...base, nota: '  bien limpia ' }])[0].nota).toBe('bien limpia');
+    expect(normalizarRenglones([{ ...base, nota: '   ' }])[0].nota).toBeNull();
+    expect(normalizarRenglones([base])[0].nota).toBeNull();
+  });
+  it('acepta nota de 200 caracteres y rechaza una mas larga', () => {
+    expect(normalizarRenglones([{ ...base, nota: 'a'.repeat(200) }])[0].nota).toHaveLength(200);
+    expect(() => normalizarRenglones([{ ...base, nota: 'a'.repeat(201) }])).toThrow(/muy larga/);
+  });
+  it('rechaza una nota que no es texto', () => {
+    expect(() => normalizarRenglones([{ ...base, nota: 5 }])).toThrow(PedidoInvalidoError);
+  });
   it('acepta precio cero', () => {
     expect(normalizarRenglones([{ ...base, precioUnitario: 0 }])[0].precioUnitario).toBe(0);
   });

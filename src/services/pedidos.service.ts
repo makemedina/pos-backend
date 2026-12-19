@@ -57,6 +57,7 @@ export interface RenglonPedidoNormalizado {
   precioUnitario: number;
   pesoReal: number | null;
   proveedorId: string | null;
+  nota: string | null;
 }
 
 /** Valida y normaliza los renglones recibidos (kg a 3 decimales, precio a centavos). */
@@ -95,6 +96,16 @@ export function normalizarRenglones(items: unknown): RenglonPedidoNormalizado[] 
       }
       proveedorId = i.proveedorId;
     }
+    let nota: string | null = null;
+    if (i.nota != null) {
+      if (typeof i.nota !== 'string') {
+        throw new PedidoInvalidoError(`Renglon ${n}: la nota es invalida.`);
+      }
+      nota = i.nota.trim() || null;
+      if (nota && nota.length > 200) {
+        throw new PedidoInvalidoError(`Renglon ${n}: la nota es muy larga (maximo 200 caracteres).`);
+      }
+    }
     return {
       varianteId: i.varianteId,
       cantidad,
@@ -102,6 +113,7 @@ export function normalizarRenglones(items: unknown): RenglonPedidoNormalizado[] 
       precioUnitario: redondearCentavos(precioCrudo),
       pesoReal,
       proveedorId,
+      nota,
     };
   });
 }
@@ -147,6 +159,7 @@ function mapearPedido(p: PedidoCompleto) {
     precioUnitario: Number(i.precioUnitario),
     proveedorId: i.proveedorId,
     proveedorNombre: i.proveedor?.nombre ?? null,
+    nota: i.nota,
     orden: i.orden,
   }));
   return {
@@ -189,6 +202,7 @@ function datosRenglones(renglones: RenglonPedidoNormalizado[]) {
     pesoReal: r.pesoReal,
     precioUnitario: r.precioUnitario,
     proveedorId: r.proveedorId,
+    nota: r.nota,
     orden,
   }));
 }
@@ -318,4 +332,27 @@ export async function cancelarPedido(id: string, usuarioId: string) {
     });
   });
   return obtenerPedido(id);
+}
+
+/**
+ * Catalogo completo para armar pedidos: incluye variantes sin existencia
+ * (se pediran a un proveedor). Sin ningun costo.
+ */
+export async function catalogoParaPedidos() {
+  const variantes = await prisma.variante.findMany({
+    where: { activo: true },
+    include: {
+      producto: { include: { categoria: true } },
+      lotes: { select: { cantidadDisponible: true } },
+    },
+    orderBy: [{ producto: { nombre: 'asc' } }, { marca: 'asc' }],
+  });
+  return variantes.map((v) => ({
+    id: v.id,
+    producto: v.producto.nombre,
+    marca: v.marca,
+    categoria: v.producto.categoria?.nombre ?? null,
+    precioVenta: Number(v.precioVenta),
+    stockDisponible: redondearKg(v.lotes.reduce((suma, l) => suma + Number(l.cantidadDisponible), 0)),
+  }));
 }

@@ -1076,6 +1076,7 @@ model PedidoItem {
   precioUnitario Decimal    @db.Decimal(10, 2) // por kg
   proveedorId    String? // null = sale de mi stock. Dato interno: no va en la nota
   proveedor      Proveedor? @relation(fields: [proveedorId], references: [id])
+  nota           String? // texto libre por producto (ej. "bien limpia"); no pasa a la venta ni a la nota
   orden          Int        @default(0)
 
   @@index([pedidoId])

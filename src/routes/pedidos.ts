@@ -11,6 +11,7 @@ import {
 import { SaldoAFavorInsuficienteError } from '../services/saldoAFavor.service';
 import {
   listarPedidos,
+  catalogoParaPedidos,
   obtenerPedido,
   crearPedido,
   actualizarPedido,
@@ -49,6 +50,16 @@ router.get('/pedidos', async (req, res) => {
     if (responderErrorPedido(err, res)) return;
     console.error(err);
     res.status(500).json({ error: 'Error al listar los pedidos' });
+  }
+});
+
+// Antes de /pedidos/:id para que no se tome 'catalogo' como un id.
+router.get('/pedidos/catalogo', async (_req, res) => {
+  try {
+    res.json(await catalogoParaPedidos());
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al consultar el catalogo' });
   }
 });
 

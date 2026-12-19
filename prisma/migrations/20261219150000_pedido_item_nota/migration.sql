@@ -1,0 +1,1 @@
+ALTER TABLE "PedidoItem" ADD COLUMN IF NOT EXISTS "nota" TEXT;

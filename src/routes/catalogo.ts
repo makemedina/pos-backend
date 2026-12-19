@@ -1,6 +1,6 @@
 // Catalogo de productos y variantes.
 // Se monta en routes/index.ts (despues de pedir sesion, salvo entrada.ts).
-import { listarCatalogo,buscarVariantes,crearVarianteRapida,buscarProductos,variantesDeProducto,listarProductosGestion,historialVariante,actualizarProducto,NombreProductoInvalidoError,NombreProductoDuplicadoError,actualizarMarcaVariante,MarcaInvalidaError,MarcaDuplicadaError,VarianteNoEncontradaError } from '../services/catalogo.service';
+import { listarCatalogo,buscarVariantes,crearVarianteRapida,buscarProductos,variantesDeProducto,listarProductosGestion,historialVariante,actualizarProducto,NombreProductoInvalidoError,NombreProductoDuplicadoError,actualizarMarcaVariante,MarcaInvalidaError,MarcaDuplicadaError,VarianteNoEncontradaError,VarianteInvalidaError,VarianteDuplicadaError } from '../services/catalogo.service';
 import { Router } from 'express';
 
 import { requierePermiso } from '../middleware/auth';
@@ -36,6 +36,12 @@ router.post('/catalogo/variantes', requierePermiso('puedeRegistrarCompras'), asy
     const variante = await crearVarianteRapida(nombreProducto, marca, precioVenta);
     res.status(201).json(variante);
   } catch (err) {
+    if (err instanceof VarianteInvalidaError) {
+      return res.status(400).json({ error: err.message, code: 'VARIANTE_INVALIDA' });
+    }
+    if (err instanceof VarianteDuplicadaError) {
+      return res.status(409).json({ error: err.message, code: 'VARIANTE_DUPLICADA' });
+    }
     console.error(err);
     res.status(500).json({ error: 'Error al crear la variante' });
   }

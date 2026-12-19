@@ -1,5 +1,7 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
 import { redondearKg } from './kilos';
+import { redondearCentavos } from '../utils/dinero';
 
 export class NombreProductoInvalidoError extends Error {
   constructor() {
@@ -105,28 +107,63 @@ export async function buscarVariantes(query: string) {
   });
 }
 
+export class VarianteInvalidaError extends Error {}
+
+export class VarianteDuplicadaError extends Error {}
+
+/** Valida y limpia los datos de una variante nueva (texto recortado, precio a centavos). */
+export function validarVarianteNueva(nombreProducto: unknown, marca: unknown, precioVenta: unknown) {
+  const nombre = typeof nombreProducto === 'string' ? nombreProducto.trim() : '';
+  if (!nombre) throw new VarianteInvalidaError('Falta el nombre del producto.');
+  const marcaLimpia = typeof marca === 'string' ? marca.trim() : '';
+  if (!marcaLimpia) throw new VarianteInvalidaError('Falta la marca.');
+  const precio = typeof precioVenta === 'string' && precioVenta.trim() === '' ? NaN : Number(precioVenta);
+  if (precioVenta == null || !Number.isFinite(precio) || precio < 0) {
+    throw new VarianteInvalidaError('El precio debe ser cero o mayor.');
+  }
+  return { nombreProducto: nombre, marca: marcaLimpia, precioVenta: redondearCentavos(precio) };
+}
+
 export async function crearVarianteRapida(
-  nombreProducto: string,
-  marca: string,
-  precioVenta: number
+  nombreProducto: unknown,
+  marca: unknown,
+  precioVenta: unknown
 ) {
+  const datos = validarVarianteNueva(nombreProducto, marca, precioVenta);
+
   let producto = await prisma.producto.findFirst({
-    where: { nombre: { equals: nombreProducto, mode: 'insensitive' } },
+    where: { nombre: { equals: datos.nombreProducto, mode: 'insensitive' } },
   });
 
-  if (!producto) {
-    producto = await prisma.producto.create({ data: { nombre: nombreProducto } });
+  if (producto) {
+    // Misma regla de unicidad, pero sin distinguir mayusculas.
+    const repetida = await prisma.variante.findFirst({
+      where: { productoId: producto.id, marca: { equals: datos.marca, mode: 'insensitive' } },
+    });
+    if (repetida) {
+      throw new VarianteDuplicadaError(`Ya existe «${producto.nombre} ${repetida.marca}» en el catálogo.`);
+    }
+  } else {
+    producto = await prisma.producto.create({ data: { nombre: datos.nombreProducto } });
   }
 
-  return prisma.variante.create({
-    data: {
-      productoId: producto.id,
-      marca,
-      precioVenta,
-      stockMinimo: 0,
-    },
-    include: { producto: true },
-  });
+  try {
+    return await prisma.variante.create({
+      data: {
+        productoId: producto.id,
+        marca: datos.marca,
+        precioVenta: datos.precioVenta,
+        stockMinimo: 0,
+      },
+      include: { producto: true },
+    });
+  } catch (err) {
+    // Carrera entre dos altas iguales: la restriccion unica lo atrapa.
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+      throw new VarianteDuplicadaError(`Ya existe «${producto.nombre} ${datos.marca}» en el catálogo.`);
+    }
+    throw err;
+  }
 }
 
 export async function listarCatalogo() {
