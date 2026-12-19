@@ -455,3 +455,86 @@ export async function reporteAntiguedadStock(): Promise<LoteAntiguo[]> {
     };
   });
 }
+
+// ---------- INVENTARIO CRITICO (ficha de inicio) ----------
+
+const UMBRAL_AGOTADO_KG = 0.0005;
+const DIAS_VENTAS_CRITICO = 30;
+
+export type MotivoCritico = 'bajo_minimo' | 'agotado_con_ventas';
+
+export interface InventarioCriticoItem {
+  varianteId: string;
+  producto: string;
+  marca: string;
+  stockDisponible: number;
+  stockMinimo: number;
+  agotado: boolean;
+  motivo: MotivoCritico;
+}
+
+/** Regla pura: devuelve el motivo si la variante es critica, o null si no. */
+export function esCritico(d: {
+  stockDisponible: number;
+  stockMinimo: number;
+  vendidoUltimos30: boolean;
+}): MotivoCritico | null {
+  if (d.stockMinimo > 0 && d.stockDisponible <= d.stockMinimo) return 'bajo_minimo';
+  if (d.stockDisponible <= UMBRAL_AGOTADO_KG && d.vendidoUltimos30) return 'agotado_con_ventas';
+  return null;
+}
+
+/** Primero los agotados, luego existencia/minimo ascendente; desempate por nombre. */
+export function ordenarCriticos(items: InventarioCriticoItem[]): InventarioCriticoItem[] {
+  const razon = (i: InventarioCriticoItem) => (i.stockMinimo > 0 ? i.stockDisponible / i.stockMinimo : Infinity);
+  return [...items].sort((a, b) => {
+    if (a.agotado !== b.agotado) return a.agotado ? -1 : 1;
+    if (!a.agotado) {
+      const d = razon(a) - razon(b);
+      if (d !== 0) return d;
+    }
+    return (
+      a.producto.localeCompare(b.producto, 'es') || a.marca.localeCompare(b.marca, 'es')
+    );
+  });
+}
+
+/** Variantes activas con existencia en o bajo el minimo, o agotadas con ventas recientes. */
+export async function inventarioCritico(): Promise<InventarioCriticoItem[]> {
+  const desde = new Date(Date.now() - DIAS_VENTAS_CRITICO * 24 * 60 * 60 * 1000);
+
+  const [variantes, existencias, vendidas] = await Promise.all([
+    prisma.variante.findMany({
+      where: { activo: true },
+      select: { id: true, marca: true, stockMinimo: true, producto: { select: { nombre: true } } },
+    }),
+    prisma.loteInventario.groupBy({ by: ['varianteId'], _sum: { cantidadDisponible: true } }),
+    prisma.$queryRaw<{ varianteId: string }[]>`
+      SELECT DISTINCT l."varianteId"
+      FROM "VentaItem" vi
+      JOIN "Venta" v ON v."id" = vi."ventaId"
+      JOIN "LoteInventario" l ON l."id" = vi."loteId"
+      WHERE v."cancelada" = false AND v."fecha" >= ${desde}`,
+  ]);
+
+  const stock = new Map(existencias.map((e) => [e.varianteId, Number(e._sum.cantidadDisponible ?? 0)]));
+  const vendidos = new Set(vendidas.map((v) => v.varianteId));
+
+  const criticos: InventarioCriticoItem[] = [];
+  for (const v of variantes) {
+    const stockDisponible = redondearKg(stock.get(v.id) ?? 0);
+    const stockMinimo = redondearKg(Number(v.stockMinimo));
+    const motivo = esCritico({ stockDisponible, stockMinimo, vendidoUltimos30: vendidos.has(v.id) });
+    if (!motivo) continue;
+    criticos.push({
+      varianteId: v.id,
+      producto: v.producto.nombre,
+      marca: v.marca,
+      stockDisponible,
+      stockMinimo,
+      agotado: stockDisponible <= UMBRAL_AGOTADO_KG,
+      motivo,
+    });
+  }
+  return ordenarCriticos(criticos);
+}

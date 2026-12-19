@@ -1,7 +1,7 @@
 // Inventario: lotes, ajustes, movimientos y antiguedad.
 // Se monta en routes/index.ts (despues de pedir sesion, salvo entrada.ts).
 import { Router } from 'express';
-import { crearAjusteInventario,detalleMovimientosInventario,lotesDeVariante,reporteAntiguedadStock,obtenerAjustePorId,StockInsuficienteParaAjusteError } from '../services/inventario.service';
+import { inventarioCritico,crearAjusteInventario,detalleMovimientosInventario,lotesDeVariante,reporteAntiguedadStock,obtenerAjustePorId,StockInsuficienteParaAjusteError } from '../services/inventario.service';
 
 import { requierePermiso } from '../middleware/auth';
 import { contextoDe, responderSiFaltaAutorizacion } from '../services/autorizacion';
@@ -9,6 +9,16 @@ import { contextoDe, responderSiFaltaAutorizacion } from '../services/autorizaci
 export const router = Router();
 
 // ---------- INVENTARIO ----------
+
+// Ficha de inicio: variantes bajo minimo o agotadas con ventas recientes.
+router.get('/inventario/critico', async (_req, res) => {
+  try {
+    res.json(await inventarioCritico());
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al consultar el inventario crítico' });
+  }
+});
 
 router.get('/inventario/lotes/:varianteId', async (req, res) => {
   try {
