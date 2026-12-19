@@ -25,6 +25,7 @@ import { router as pendientes } from './pendientes';
 import { router as push } from './push';
 import { router as cartera } from './cartera';
 import { router as autorizaciones } from './autorizaciones';
+import { router as pedidos } from './pedidos';
 
 export const router = Router();
 
@@ -63,3 +64,4 @@ router.use(prospectos);
 router.use(pendientes);
 router.use(push);
 router.use(cartera);
+router.use(pedidos);

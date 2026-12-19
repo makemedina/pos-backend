@@ -46,6 +46,8 @@ model Usuario {
   pagosTarjetaCancelados            PagoTarjetaCredito[]     @relation("CancelaPagoTarjeta")
   pagosTarjetaAutorizadosCancelacion PagoTarjetaCredito[]    @relation("AutorizaCancelacionPagoTarjeta")
   cotizacionesRegistradas           Cotizacion[]             @relation("VendedorCotizacion")
+  pedidosRegistrados                Pedido[]                 @relation("VendedorPedido")
+  pedidosCancelados                 Pedido[]                 @relation("CancelaPedido")
   pagosVentaCancelados              PagoVenta[]              @relation("CancelaPagoVenta")
   pagosVentaAutorizadosCancelacion  PagoVenta[]              @relation("AutorizaCancelacionPagoVenta")
   pagosCompraCancelados             PagoCompra[]             @relation("CancelaPagoCompra")
@@ -135,6 +137,7 @@ model Variante {
 
   lotes             LoteInventario[]
   cotizacionItems   CotizacionItem[]
+  pedidoItems       PedidoItem[]
   costosProveedores CostoProveedorProducto[]
 
   @@unique([productoId, marca])
@@ -154,6 +157,7 @@ model Proveedor {
   compras         Compra[]
   gastos          Gasto[]
   costosProductos CostoProveedorProducto[]
+  pedidoItems     PedidoItem[]
 }
 
 // Costos de referencia que el proveedor ofrece por producto -- puramente
@@ -303,7 +307,7 @@ model Cliente {
   // ofrecerle producto -- 0=domingo ... 6=sabado (igual que Date.getDay()
   // en el resto del sistema). Vacio = no esta en ningun plan de llamadas.
   diasLlamada         Int[]    @default([])
-  // Como llego el cliente: anuncio | vendedor | recomendacion | ya_cliente
+  // Como llego el cliente: anuncio | vendedor | recomendacion | ya_cliente | pagina_web | otro
   // | otro. Null = clientes dados de alta antes de existir este campo.
   // Solo los de "anuncio" se le reportan a Meta como Lead (metaCapi.service.ts),
   // para que su IA aprenda con prospectos que de verdad vinieron de anuncios.
@@ -317,6 +321,7 @@ model Cliente {
 
   ventas        Venta[]
   cotizaciones  Cotizacion[]
+  pedidos       Pedido[]
   llamadas      LlamadaCliente[]
   pendientes    Pendiente[]
   notasBitacora NotaCliente[]
@@ -412,6 +417,7 @@ model Venta {
   items      VentaItem[]
   pagos      PagoVenta[]
   cotizacion Cotizacion?
+  pedido     Pedido?
 
   @@index([fecha])
   @@index([clienteId])
@@ -1028,4 +1034,49 @@ model CambioFotoPago {
   fecha       DateTime  @default(now())
 
   @@index([pagoId])
+}
+
+// Pedido: lo que el cliente encarga (en cajas, piezas o kg) para un dia
+// agendado. NO toca inventario ni saldos; al pesar se convierte en una
+// Venta normal (services/pedidos.service.ts). proveedorId de cada renglon
+// es un dato interno (de donde se surte) y nunca va en la nota.
+model Pedido {
+  id             String       @id @default(uuid())
+  folio          Int          @default(autoincrement())
+  clienteId      String
+  cliente        Cliente      @relation(fields: [clienteId], references: [id])
+  vendedorId     String
+  vendedor       Usuario      @relation("VendedorPedido", fields: [vendedorId], references: [id])
+  fechaEntrega   DateTime // dia agendado, medianoche UTC como Pendiente.fecha
+  notas          String?
+  estado         String       @default("pendiente") // pendiente | convertido | cancelado
+  ventaId        String?      @unique
+  venta          Venta?       @relation(fields: [ventaId], references: [id])
+  canceladoEn    DateTime?
+  canceladoPorId String?
+  canceladoPor   Usuario?     @relation("CancelaPedido", fields: [canceladoPorId], references: [id])
+  creadoEn       DateTime     @default(now())
+  actualizadoEn  DateTime     @updatedAt
+  items          PedidoItem[]
+
+  @@index([fechaEntrega])
+  @@index([estado])
+  @@index([clienteId])
+}
+
+model PedidoItem {
+  id             String     @id @default(uuid())
+  pedidoId       String
+  pedido         Pedido     @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  varianteId     String
+  variante       Variante   @relation(fields: [varianteId], references: [id])
+  cantidad       Decimal    @db.Decimal(10, 3) // cuantas cajas/piezas/kg pidio
+  unidad         String // caja | pieza | kg
+  pesoReal       Decimal?   @db.Decimal(10, 3) // kg reales, se captura al pesar
+  precioUnitario Decimal    @db.Decimal(10, 2) // por kg
+  proveedorId    String? // null = sale de mi stock. Dato interno: no va en la nota
+  proveedor      Proveedor? @relation(fields: [proveedorId], references: [id])
+  orden          Int        @default(0)
+
+  @@index([pedidoId])
 }
