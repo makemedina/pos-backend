@@ -12,6 +12,7 @@ import {
   revocarSesionesUsuario
 } from '../services/auth.service';
 import { registrarEvento } from '../services/bitacora.service';
+import { borrarFaceIdDeUsuario } from '../services/faceId.service';
 
 import { requiereAdmin } from '../middleware/auth';
 
@@ -80,7 +81,10 @@ router.put('/usuarios/:id/pin', async (req, res) => {
     const header = req.headers.authorization || '';
     const tokenActual = esUnoMismo && header.startsWith('Bearer ') ? header.slice(7) : null;
     const sesionesCerradas = await revocarSesionesUsuario(req.params.id, tokenActual);
-    await registrarEvento(req, 'usuario.pin_cambiado', { objetivo: req.params.id, detalle: { sesionesCerradas } });
+    // Lo mismo con Face ID: un PIN nuevo deja sin efecto los dispositivos
+    // activados con el anterior (hay que volver a activarlos con el PIN nuevo).
+    const faceIdBorrados = await borrarFaceIdDeUsuario(req.params.id);
+    await registrarEvento(req, 'usuario.pin_cambiado', { objetivo: req.params.id, detalle: { sesionesCerradas, faceIdBorrados } });
     res.json(usuario);
   } catch (err) {
     if (err instanceof PinInvalidoError) return res.status(400).json({ error: err.message });
@@ -116,9 +120,11 @@ router.put('/usuarios/:id/activo', requiereAdmin, async (req, res) => {
     }
     const usuario = await actualizarUsuario(req.params.id, { activo });
     const sesionesCerradas = activo ? 0 : await revocarSesionesUsuario(req.params.id);
+    // Y sus dispositivos de Face ID: si lo reactivan, tendra que activarlos de nuevo.
+    const faceIdBorrados = activo ? 0 : await borrarFaceIdDeUsuario(req.params.id);
     await registrarEvento(req, activo ? 'usuario.reactivado' : 'usuario.desactivado', {
       objetivo: req.params.id,
-      detalle: { sesionesCerradas },
+      detalle: { sesionesCerradas, faceIdBorrados },
     });
     res.json(usuario);
   } catch (err) {

@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import { router } from './routes';
 import { whatsappWebhook } from './routes/whatsappWebhook';
 import { iniciarTareasProgramadas } from './cron';
+import { origenesPermitidos } from './origenes';
 
 dotenv.config();
 
@@ -27,15 +28,8 @@ app.use((_req, res, next) => {
   next();
 });
 
-// ALLOWED_ORIGINS (opcional, separado por comas) permite agregar el
-// dominio de una sucursal nueva sin tener que tocar este archivo -- cada
-// sucursal corre su propio backend con su propia base de datos, y cada
-// uno se configura con sus propios origenes permitidos en Railway.
-const origenesPermitidos = process.env.ALLOWED_ORIGINS
-  ? process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim())
-  : ['https://pos-frontend-258.pages.dev', 'https://ventas.mrcarnes.com', 'http://localhost:5173'];
-
-app.use(cors({ origin: origenesPermitidos }));
+// Los origenes permitidos viven en origenes.ts (los usa tambien Face ID).
+app.use(cors({ origin: origenesPermitidos() }));
 
 // Antes de express.json: necesita el cuerpo crudo para validar la firma de Meta.
 app.use('/webhooks/whatsapp', whatsappWebhook);

@@ -59,6 +59,7 @@ model Usuario {
   pendientesRegistrados             Pendiente[]
   suscripcionesPush                 PushSubscription[]
   sesiones                          Sesion[]
+  credencialesFaceId                CredencialFaceId[]
   cambiosFotoPago                   CambioFotoPago[]
 }
 
@@ -89,6 +90,29 @@ model Sesion {
   usuario   Usuario  @relation(fields: [usuarioId], references: [id])
   creadaEn  DateTime @default(now())
   expiraEn  DateTime
+
+  @@index([usuarioId])
+}
+
+// Face ID / huella (WebAuthn, passkeys): una fila por dispositivo donde el
+// usuario activo la entrada biometrica. El servidor solo guarda la llave
+// publica; la cara o la huella nunca salen del telefono. Se borran todas
+// al cambiar el PIN o dar de baja al usuario.
+model CredencialFaceId {
+  id           String    @id @default(uuid())
+  usuarioId    String
+  usuario      Usuario   @relation(fields: [usuarioId], references: [id])
+  // Identificador de la credencial que manda el dispositivo (base64url).
+  credencialId String    @unique
+  llavePublica Bytes
+  // Cuantas veces la ha usado el dispositivo; si baja, es una copia clonada.
+  contador     BigInt    @default(0)
+  transportes  String[]
+  dispositivo  String
+  // RP ID (dominio) donde se registro: la credencial solo sirve ahi.
+  dominio      String
+  creadaEn     DateTime  @default(now())
+  ultimoUsoEn  DateTime?
 
   @@index([usuarioId])
 }

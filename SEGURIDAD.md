@@ -12,13 +12,14 @@ Este documento no es una certificación. SOC 2 requiere una auditoría de un CPA
 
 | Control | Qué hace | SOC 2 | ISO 27001:2022 |
 |---|---|---|---|
-| Autenticación obligatoria | Todas las rutas `/api` exigen sesión, menos `/auth/login` (`middleware/auth.ts`) | CC6.1 | A.8.5 |
+| Autenticación obligatoria | Todas las rutas `/api` exigen sesión, menos las dos formas de entrar: `/auth/login` y `/auth/faceid/entrar` con su `/opciones` (`middleware/auth.ts`, `routes/entrada.ts`) | CC6.1 | A.8.5 |
 | Mínimo privilegio | Rol administrador/vendedor + 7 permisos granulares (`requierePermiso`) | CC6.3 | A.5.15, A.8.2 |
 | Visibilidad de datos | Toda respuesta de `/api` pasa por `services/visibilidad.ts`: quita costos, utilidad y banco (en cualquier nivel) a quien no tiene permiso; con pruebas que fingen ser un vendedor | CC6.3, C1.1 | A.5.15, A.8.3 |
 | PIN con hash | bcrypt (10 rondas); el hash nunca sale en ninguna respuesta (incluido `PUT /usuarios/:id/permisos`, que antes lo filtraba) | CC6.1 | A.8.5, A.5.17 |
 | Política de PIN | 4 a 8 dígitos, validado en el servidor al crear o cambiar | CC6.1 | A.5.17 |
 | Anti fuerza bruta | 5 fallos por teléfono → bloqueo 15 min; 30 fallos por IP en 15 min → bloqueo de la IP; los códigos de autorización tienen su propio contador (5 fallos → 15 min) | CC6.1, CC6.8 | A.8.5 |
 | Autorización de un solo uso | Vender bajo costo, cancelar de días anteriores, ajustes y correcciones se aprueban desde el celular del administrador o con un código de 6 dígitos; cada aprobación sirve una vez, solo para esa acción exacta, y caduca en 10 min. El PIN de entrada ya no autoriza. Ver `services/autorizacion.ts` | CC6.1, CC6.3 | A.5.15, A.8.2 |
+| Face ID / huella | Entrada alterna con WebAuthn (passkeys): el servidor solo guarda la llave pública de cada dispositivo (`CredencialFaceId`), nunca la cara ni la huella. Activarlo exige el PIN (con el mismo bloqueo por intentos) y verificación de usuario en el teléfono; los retos son de un solo uso y duran 5 min; el dominio sale del header `Origin` y solo si está en `ALLOWED_ORIGINS`. Se borra todo al cambiar el PIN o dar de baja al usuario, y cada dispositivo se puede quitar. Entrar con Face ID comparte el límite por IP y la bitácora (`metodo: faceid`) | CC6.1, CC6.2 | A.8.5, A.5.18 |
 | Anti enumeración | Teléfono inexistente tarda lo mismo que uno real (bcrypt de relleno) y da el mismo mensaje | CC6.1 | A.8.5 |
 | Tokens de sesión | 256 bits aleatorios; en la base se guarda solo el SHA-256 (una copia de la base o un respaldo filtrado no sirve para entrar) | CC6.1, C1.1 | A.8.5, A.8.24 |
 | Duración de sesión | 12 h de inactividad y **tope absoluto de 7 días** (`SESION_MAX_DIAS`) | CC6.1 | A.8.5 |

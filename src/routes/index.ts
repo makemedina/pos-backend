@@ -26,10 +26,11 @@ import { router as push } from './push';
 import { router as cartera } from './cartera';
 import { router as autorizaciones } from './autorizaciones';
 import { router as pedidos } from './pedidos';
+import { router as faceId } from './faceId';
 
 export const router = Router();
 
-// Unica ruta publica: entrar.
+// Unicas rutas publicas: entrar (PIN o Face ID).
 router.use(entrada);
 
 // A partir de aqui, TODAS las rutas exigen un token de sesion valido.
@@ -65,3 +66,4 @@ router.use(pendientes);
 router.use(push);
 router.use(cartera);
 router.use(pedidos);
+router.use(faceId);

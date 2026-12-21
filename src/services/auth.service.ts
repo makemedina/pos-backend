@@ -125,6 +125,21 @@ export async function loginUsuario(
 
   limpiarIntentos(identificador);
 
+  return crearSesion(usuario);
+}
+
+/**
+ * Crea la sesion de un usuario ya verificado (por PIN o por Face ID) y arma
+ * lo que recibe el frontend. Es un solo lugar para que los dos caminos de
+ * entrada den exactamente lo mismo.
+ */
+export async function crearSesion(usuario: {
+  id: string;
+  nombre: string;
+  telefono: string;
+  rolBase: string;
+  permisos: unknown;
+}): Promise<{ token: string; usuario: UsuarioSesion }> {
   const token = randomBytes(32).toString('base64url');
   const expiraEn = expiracionDeslizante(new Date());
 
@@ -142,6 +157,27 @@ export async function loginUsuario(
       permisos: mapPermisos(usuario),
     },
   };
+}
+
+/**
+ * Comprueba el PIN de un usuario que ya tiene sesion (para pasos delicados,
+ * como activar Face ID). Cuenta los fallos igual que el login, con su
+ * telefono como identificador: no se puede adivinar el PIN por aqui sin
+ * toparse con el mismo bloqueo. Devuelve false si el PIN es incorrecto.
+ */
+export async function verificarPinPropio(usuarioId: string, pin: unknown): Promise<boolean> {
+  const usuario = await prisma.usuario.findUnique({ where: { id: usuarioId } });
+  if (!usuario || !usuario.activo) return false;
+  const minutosBloqueado = verificarBloqueo(usuario.telefono);
+  if (minutosBloqueado !== null) throw new LoginBloqueadoError(minutosBloqueado);
+
+  const valido = typeof pin === 'string' && (await bcrypt.compare(pin, usuario.pin));
+  if (!valido) {
+    registrarIntentoFallido(usuario.telefono);
+    return false;
+  }
+  limpiarIntentos(usuario.telefono);
+  return true;
 }
 
 /** Usado por el middleware requireAuth en cada request protegida. */
