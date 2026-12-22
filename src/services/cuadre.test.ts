@@ -4,6 +4,7 @@ import {
   efectivoPorMovimientos,
   efectivoEsperado,
   bancoEsperado,
+  bancoPendiente,
   balanzaSinConteo,
   balanzaTotal,
   balanzaEsperada,
@@ -86,5 +87,13 @@ describe('balanza', () => {
   it('esperada: la anterior + ganancia − gastos; sin anterior no hay', () => {
     expect(balanzaEsperada(28000, 1500, 300)).toBe(29200);
     expect(balanzaEsperada(null, 1500, 300)).toBeNull();
+  });
+});
+
+describe('bancoPendiente', () => {
+  it('solo cuando no se ha capturado; un banco en 0 si cuenta como capturado', () => {
+    expect(bancoPendiente({ saldoBancoContado: null })).toBe(true);
+    expect(bancoPendiente({ saldoBancoContado: 0 })).toBe(false);
+    expect(bancoPendiente({ saldoBancoContado: 900 })).toBe(false);
   });
 });

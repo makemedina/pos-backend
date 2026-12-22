@@ -553,6 +553,12 @@ export async function corteDelDia(
     // para avisar que el reporte cubre mas de un dia, no solo hoy.
     desde: desde.toISOString(),
     abarcaVariosDias,
+    // Ultimo corte antes de este, sea del dia que sea. Con su banco
+    // pendiente su balanza cuenta el banco en 0: la pantalla pide
+    // capturarlo y no compara la balanza (saldria un sobrante falso).
+    corteAnterior: corteAnterior
+      ? { id: corteAnterior.id, fecha: corteAnterior.fecha, bancoPendiente: cuadre.bancoPendiente(corteAnterior) }
+      : null,
     // Si este dia ya tiene un corte guardado, se incluyen tambien
     // utilidadDia/valorInventario/balanzaTotal tal como quedaron
     // capturados ESE dia -- necesarios para que "Utilidad y balanza" al
@@ -880,6 +886,7 @@ export async function listarCortes() {
 
   let balanzaPrevia: number | null = null;
   let fechaPrevia: Date | null = null;
+  let bancoPrevioPendiente = false;
 
   const mapeados: Array<{
     id: string;
@@ -927,10 +934,13 @@ export async function listarCortes() {
         balanzaEsperada = balanzaPrevia + utilidadDia - gastosDia;
       }
     }
-    const diferenciaCuadre = balanzaEsperada !== null ? balanzaTotal - balanzaEsperada : null;
+    // Si al corte anterior le falta el banco, su balanza no sirve para comparar.
+    const diferenciaCuadre =
+      balanzaEsperada !== null && !bancoPrevioPendiente ? balanzaTotal - balanzaEsperada : null;
 
     balanzaPrevia = balanzaTotal;
     fechaPrevia = fechaCorte;
+    bancoPrevioPendiente = cuadre.bancoPendiente(c);
 
     mapeados.push({
       id: c.id,

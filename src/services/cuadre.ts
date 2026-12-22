@@ -86,6 +86,11 @@ export function balanzaTotal(efectivo: number, banco: number | null, sinConteo: 
   return efectivo + (banco ?? 0) + sinConteo;
 }
 
+/** true si al corte le falta capturar el banco: su balanza guardada lo cuenta en 0. */
+export function bancoPendiente(corte: { saldoBancoContado: unknown }): boolean {
+  return corte.saldoBancoContado == null;
+}
+
 /** Balanza que deberia salir: la del corte anterior mas la ganancia de lo vendido menos los gastos. */
 export function balanzaEsperada(balanzaAnterior: number | null, ganancia: number, gastos: number): number | null {
   return balanzaAnterior === null ? null : balanzaAnterior + ganancia - gastos;
