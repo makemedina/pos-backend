@@ -110,4 +110,9 @@ describe('validarServicio (campos obligatorios)', () => {
     expect(() => validarServicio({ ...base, kilometraje: null })).toThrow(/kilometraje/);
     expect(validarServicio({ ...base, tipo: 'correctivo', kilometraje: null }).kilometraje).toBeNull();
   });
+
+  it('vehiculo sin odometro: menor y mayor pasan sin kilometraje', () => {
+    expect(validarServicio({ ...base, kilometraje: null }, true).kilometraje).toBeNull();
+    expect(validarServicio({ ...base, tipo: 'mayor', kilometraje: null }, true).kilometraje).toBeNull();
+  });
 });

@@ -33,4 +33,9 @@ describe('validarKilometrajeGasto (gasolina)', () => {
   it('otra subcategoria sin kilometraje: no pasa nada', () => {
     expect(validarKilometrajeGasto(false, undefined, null)).toBeNull();
   });
+
+  it('vehiculo sin odometro: no pide kilometraje ni foto, y lo ignora si llega', () => {
+    expect(validarKilometrajeGasto(true, undefined, null, true)).toBeNull();
+    expect(validarKilometrajeGasto(true, '45210', null, true)).toBeNull();
+  });
 });

@@ -137,16 +137,16 @@ export async function listarAutomoviles() {
   });
 }
 
-export async function crearAutomovil(nombre: string, placas?: string) {
+export async function crearAutomovil(nombre: string, placas?: string, sinOdometro = false) {
   return prisma.automovil.create({
-    data: { nombre, placas: placas || null },
+    data: { nombre, placas: placas || null, sinOdometro },
     include: { _count: { select: { gastos: true } } },
   });
 }
 
 export async function actualizarAutomovil(
   id: string,
-  cambios: { nombre?: string; placas?: string | null; activo?: boolean }
+  cambios: { nombre?: string; placas?: string | null; activo?: boolean; sinOdometro?: boolean }
 ) {
   return prisma.automovil.update({
     where: { id },
@@ -154,6 +154,7 @@ export async function actualizarAutomovil(
       ...(cambios.nombre !== undefined ? { nombre: cambios.nombre } : {}),
       ...(cambios.placas !== undefined ? { placas: cambios.placas || null } : {}),
       ...(cambios.activo !== undefined ? { activo: cambios.activo } : {}),
+      ...(cambios.sinOdometro !== undefined ? { sinOdometro: cambios.sinOdometro } : {}),
     },
     include: { _count: { select: { gastos: true } } },
   });
@@ -162,7 +163,8 @@ export async function actualizarAutomovil(
 /**
  * Gasolina (y cualquier subcategoria con exigeKilometraje): el kilometraje del
  * odometro y su foto son obligatorios. Funcion pura: devuelve el kilometraje
- * como entero, o null si la subcategoria no lo pide y no vino.
+ * como entero, o null si la subcategoria no lo pide y no vino. Un vehiculo sin
+ * odometro (sinOdometro) nunca lo pide, y si llega se ignora.
  */
 export class KilometrajeGastoError extends Error {
   constructor(
@@ -176,8 +178,10 @@ export class KilometrajeGastoError extends Error {
 export function validarKilometrajeGasto(
   exigeKilometraje: boolean,
   kilometraje: unknown,
-  fotoKilometrajeKey: string | null | undefined
+  fotoKilometrajeKey: string | null | undefined,
+  sinOdometro = false
 ): number | null {
+  if (sinOdometro) return null;
   const vacio = kilometraje === undefined || kilometraje === null || kilometraje === '';
   if (vacio) {
     if (exigeKilometraje) {
@@ -427,20 +431,21 @@ export async function crearGasto(input: {
 
     const categoria = await tx.categoriaGasto.findUniqueOrThrow({ where: { id: input.categoriaId } });
     const automovilId = await automovilParaCategoria(tx, input.categoriaId, input.automovilId);
+    const auto = automovilId ? await tx.automovil.findUniqueOrThrow({ where: { id: automovilId } }) : null;
     const kilometraje = validarKilometrajeGasto(
       categoria.exigeKilometraje,
       input.kilometraje,
-      input.fotoKilometrajeKey
+      input.fotoKilometrajeKey,
+      auto?.sinOdometro
     );
     if (categoria.exigeKilometraje && !automovilId) throw new AutomovilRequeridoError();
 
     // Odometro: el gasto no puede traer un kilometraje menor al que ya tiene el vehiculo.
     let kmGuardado: number | null = null;
-    if (kilometraje !== null && automovilId) {
-      const auto = await tx.automovil.findUniqueOrThrow({ where: { id: automovilId } });
+    if (kilometraje !== null && auto) {
       if (kilometraje < auto.kilometraje) throw new KilometrajeMenorError(auto.kilometraje);
       if (kilometraje > auto.kilometraje) {
-        await tx.automovil.update({ where: { id: automovilId }, data: { kilometraje } });
+        await tx.automovil.update({ where: { id: auto.id }, data: { kilometraje } });
       }
       kmGuardado = kilometraje;
     }
@@ -638,12 +643,21 @@ export async function actualizarGasto(
 
     // Gasolina (subcategoria final con exigeKilometraje): el kilometraje es
     // obligatorio -- si el gasto no lo tiene, hay que escribirlo para guardar.
+    // Excepcion: los vehiculos sin odometro no lo piden.
     const categoriaFinal = await tx.categoriaGasto.findUniqueOrThrow({
       where: { id: cambios.categoriaId ?? actual.categoriaId },
     });
     const automovilFinalId = automovilId !== undefined ? automovilId : actual.automovilId;
+    const autoFinal = automovilFinalId
+      ? await tx.automovil.findUniqueOrThrow({ where: { id: automovilFinalId } })
+      : null;
+    const sinOdometro = autoFinal?.sinOdometro ?? false;
+    // Si el gasto pasa a un vehiculo sin odometro, el km que traia era de otro.
+    const kilometrajeCambio = sinOdometro
+      ? automovilFinalId !== actual.automovilId ? null : undefined
+      : cambios.kilometraje;
     let odometroNuevo: { automovilId: string; kilometraje: number } | null = null;
-    if (categoriaFinal.exigeKilometraje) {
+    if (categoriaFinal.exigeKilometraje && !sinOdometro) {
       const km = cambios.kilometraje !== undefined ? cambios.kilometraje : actual.kilometraje;
       if (km === null || km === undefined) {
         throw new KilometrajeGastoError('KILOMETRAJE_REQUERIDO', 'Escribe el kilometraje del odómetro: un gasto de gasolina no se guarda sin él.');
@@ -679,7 +693,7 @@ export async function actualizarGasto(
       where: { id: gastoId },
       data: {
         ...(automovilId !== undefined ? { automovilId } : {}),
-        ...(cambios.kilometraje !== undefined ? { kilometraje: cambios.kilometraje } : {}),
+        ...(kilometrajeCambio !== undefined ? { kilometraje: kilometrajeCambio } : {}),
         ...(cambios.categoriaId !== undefined ? { categoriaId: cambios.categoriaId } : {}),
         ...(cambios.proveedorId !== undefined ? { proveedorId: cambios.proveedorId || null } : {}),
         ...(cambios.concepto !== undefined ? { concepto: cambios.concepto } : {}),

@@ -102,11 +102,15 @@ router.get('/automoviles', async (_req, res) => {
 
 router.post('/automoviles', requiereAdmin, async (req, res) => {
   try {
-    const { nombre, placas } = req.body || {};
+    const { nombre, placas, sinOdometro } = req.body || {};
     if (typeof nombre !== 'string' || !nombre.trim()) {
       return res.status(400).json({ error: 'Escribe el nombre del automóvil.' });
     }
-    const automovil = await crearAutomovil(nombre.trim(), typeof placas === 'string' ? placas.trim() : undefined);
+    const automovil = await crearAutomovil(
+      nombre.trim(),
+      typeof placas === 'string' ? placas.trim() : undefined,
+      sinOdometro === true
+    );
     res.status(201).json(automovil);
   } catch (err) {
     console.error(err);
@@ -116,17 +120,21 @@ router.post('/automoviles', requiereAdmin, async (req, res) => {
 
 router.put('/automoviles/:id', requiereAdmin, async (req, res) => {
   try {
-    const { nombre, placas, activo } = req.body || {};
+    const { nombre, placas, activo, sinOdometro } = req.body || {};
     if (nombre !== undefined && (typeof nombre !== 'string' || !nombre.trim())) {
       return res.status(400).json({ error: 'El nombre del automóvil no puede ir vacío.' });
     }
     if (activo !== undefined && typeof activo !== 'boolean') {
       return res.status(400).json({ error: 'Valor inválido para activo.' });
     }
+    if (sinOdometro !== undefined && typeof sinOdometro !== 'boolean') {
+      return res.status(400).json({ error: 'Valor inválido para sinOdometro.' });
+    }
     const automovil = await actualizarAutomovil(String(req.params.id), {
       nombre: nombre?.trim(),
       placas: typeof placas === 'string' ? placas.trim() : placas === null ? null : undefined,
       activo,
+      sinOdometro,
     });
     res.json(automovil);
   } catch (err: any) {

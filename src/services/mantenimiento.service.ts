@@ -9,6 +9,8 @@
 //  - Sin ningun servicio registrado no hay alerta critica: se muestra "sin
 //    historial" y el proximo multiplo del intervalo, hasta que alguien
 //    registre el ultimo servicio.
+//  - Un vehiculo sin odometro (Automovil.sinOdometro) no lleva calendario ni
+//    alertas por km, y sus servicios se registran sin kilometraje.
 //
 // Alertas (push a administradores):
 //  - "proximo": faltan 500 km o menos.
@@ -92,7 +94,9 @@ export function claveAlerta(servicio: ServicioCalendario): string | null {
 
 // ---------- base de datos ----------
 
-async function ultimosKilometrajes(automovilId: string) {
+async function ultimosKilometrajes(automovilId: string, sinOdometro: boolean) {
+  // Sin odometro no hay calendario por km: queda "sin historial", sin alertas.
+  if (sinOdometro) return { ultimoKmMenor: null, ultimoKmMayor: null };
   const [menorYMayor, mayor] = await Promise.all([
     prisma.mantenimientoAutomovil.aggregate({
       where: { automovilId, tipo: { in: ['menor', 'mayor'] }, kilometraje: { not: null } },
@@ -111,7 +115,7 @@ async function ultimosKilometrajes(automovilId: string) {
 
 export async function calendarioDeVehiculo(automovilId: string) {
   const auto = await prisma.automovil.findUniqueOrThrow({ where: { id: automovilId } });
-  const { ultimoKmMenor, ultimoKmMayor } = await ultimosKilometrajes(automovilId);
+  const { ultimoKmMenor, ultimoKmMayor } = await ultimosKilometrajes(automovilId, auto.sinOdometro);
   return { auto, calendario: calcularCalendario(auto.kilometraje, ultimoKmMenor, ultimoKmMayor) };
 }
 
@@ -122,7 +126,7 @@ export async function resumenMantenimiento() {
   });
   return Promise.all(
     automoviles.map(async (a) => {
-      const { ultimoKmMenor, ultimoKmMayor } = await ultimosKilometrajes(a.id);
+      const { ultimoKmMenor, ultimoKmMayor } = await ultimosKilometrajes(a.id, a.sinOdometro);
       const calendario = calcularCalendario(a.kilometraje, ultimoKmMenor, ultimoKmMayor);
       const ultimoServicio = await prisma.mantenimientoAutomovil.findFirst({
         where: { automovilId: a.id },
@@ -133,6 +137,7 @@ export async function resumenMantenimiento() {
         nombre: a.nombre,
         placas: a.placas,
         kilometraje: a.kilometraje,
+        sinOdometro: a.sinOdometro,
         estado: calendario.estado,
         menor: calendario.menor,
         mayor: calendario.mayor,
@@ -321,12 +326,15 @@ export function kilometrajeRequeridoPara(tipo: TipoMantenimiento): boolean {
   return tipo === 'menor' || tipo === 'mayor';
 }
 
-/** Valida y normaliza un servicio nuevo. Funcion pura (sin base de datos). */
-export function validarServicio(entrada: EntradaMantenimiento) {
+/**
+ * Valida y normaliza un servicio nuevo. Funcion pura (sin base de datos).
+ * Con sinOdometro el kilometraje no se pide, y si llega se ignora.
+ */
+export function validarServicio(entrada: EntradaMantenimiento, sinOdometro = false) {
   const tipo = validarTipo(entrada.tipo);
   const descripcion = validarDescripcion(entrada.descripcion);
-  const kilometraje = validarKilometrajeOpcional(entrada.kilometraje, 'El kilometraje');
-  if (kilometrajeRequeridoPara(tipo) && kilometraje == null) {
+  const kilometraje = sinOdometro ? null : validarKilometrajeOpcional(entrada.kilometraje, 'El kilometraje');
+  if (!sinOdometro && kilometrajeRequeridoPara(tipo) && kilometraje == null) {
     throw new MantenimientoInvalidoError('Escribe el kilometraje al que se hizo el servicio.');
   }
   const costo = validarCostoObligatorio(entrada.costo);
@@ -338,14 +346,13 @@ export function validarServicio(entrada: EntradaMantenimiento) {
 
 /** Registra un servicio. Si trae kilometraje, sube el odometro (nunca lo baja). */
 export async function crearMantenimiento(entrada: EntradaMantenimiento, registradoPorId: string) {
-  const { tipo, descripcion, kilometraje, costo, notas } = validarServicio(entrada);
-
   const registro = await prisma.$transaction(async (tx) => {
+    const auto = await tx.automovil.findUniqueOrThrow({ where: { id: entrada.automovilId } });
+    const { tipo, descripcion, kilometraje, costo, notas } = validarServicio(entrada, auto.sinOdometro);
     const taller = await tx.tallerMantenimiento.findUnique({ where: { id: entrada.tallerId } });
     if (!taller || !taller.activo) {
       throw new MantenimientoInvalidoError('Ese taller no está en el catálogo. Elige uno de la lista.');
     }
-    const auto = await tx.automovil.findUniqueOrThrow({ where: { id: entrada.automovilId } });
     if (kilometraje != null && kilometraje > auto.kilometraje) {
       await tx.automovil.update({ where: { id: auto.id }, data: { kilometraje } });
     }
@@ -383,7 +390,7 @@ export async function actualizarMantenimiento(
     notas?: string | null;
   }
 ) {
-  const actual = await prisma.mantenimientoAutomovil.findUniqueOrThrow({ where: { id } });
+  const actual = await prisma.mantenimientoAutomovil.findUniqueOrThrow({ where: { id }, include: { automovil: true } });
   const data: Record<string, unknown> = {};
   const tipo = cambios.tipo !== undefined ? validarTipo(cambios.tipo) : (actual.tipo as TipoMantenimiento);
   if (cambios.tipo !== undefined) data.tipo = tipo;
@@ -391,7 +398,7 @@ export async function actualizarMantenimiento(
   if (cambios.fecha !== undefined) data.fecha = cambios.fecha;
   if (cambios.kilometraje !== undefined) data.kilometraje = validarKilometrajeOpcional(cambios.kilometraje, 'El kilometraje');
   const kmFinal = data.kilometraje !== undefined ? (data.kilometraje as number | null) : actual.kilometraje;
-  if (kilometrajeRequeridoPara(tipo) && kmFinal == null) {
+  if (!actual.automovil.sinOdometro && kilometrajeRequeridoPara(tipo) && kmFinal == null) {
     throw new MantenimientoInvalidoError('Escribe el kilometraje al que se hizo el servicio.');
   }
   if (cambios.costo !== undefined) data.costo = validarCostoObligatorio(cambios.costo);
