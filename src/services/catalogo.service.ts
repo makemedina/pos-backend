@@ -174,7 +174,10 @@ export async function listarCatalogo() {
       producto: {
         include: { categoria: true },
       },
-      lotes: true,
+      // Solo lotes con existencia, el mas viejo primero: es el que se va a
+      // vender (FIFO, igual que crearVenta). Sin esto, lotes[0] podia ser un
+      // lote ya agotado y el aviso de "bajo costo" salia con otro costo.
+      lotes: { where: { cantidadDisponible: { gt: 0 } }, orderBy: { fechaIngreso: 'asc' } },
     },
   });
 
